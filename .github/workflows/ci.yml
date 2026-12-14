@@ -16,7 +16,7 @@ on:
       macos_runner:
         description: JSON runner labels for macOS jobs
         type: string
-        default: '["macos-15"]'
+        default: '["macos-26"]'
       full_matrix:
         type: boolean
         default: false
@@ -31,12 +31,12 @@ concurrency:
 jobs:
   python:
     name: Python / ${{ matrix.os }} / ${{ matrix.python-version }}
-    runs-on: ${{ matrix.os == 'macos-15' && fromJSON(inputs.macos_runner || '["macos-15"]') || matrix.os }}
+    runs-on: ${{ matrix.os == 'macos-26' && fromJSON(inputs.macos_runner || '["macos-26"]') || matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'schedule' || inputs.full_matrix) && '["ubuntu-latest", "macos-15", "windows-latest"]' || '["ubuntu-latest"]') }}
+        os: ${{ fromJSON((github.event_name == 'schedule' || inputs.full_matrix) && '["ubuntu-latest", "macos-26", "windows-latest"]' || '["ubuntu-latest"]') }}
         python-version: ${{ fromJSON((github.event_name == 'schedule' || inputs.full_matrix) && '["3.12", "3.13", "3.14"]' || '["3.12"]') }}
     steps:
       - uses: actions/checkout@v4

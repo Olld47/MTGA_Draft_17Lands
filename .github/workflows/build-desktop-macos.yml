@@ -40,9 +40,9 @@ jobs:
   build:
     # macos-14 was retired on 2026-11-02; a job pinned to it is rejected at
     # dispatch with "The configuration 'macos-14-arm64-us-default' is not
-    # supported", before any runner is assigned. macos-15 is the current
-    # Apple Silicon image.
-    runs-on: macos-15
+    # supported", before any runner is assigned. macos-26 is the current
+    # Apple Silicon image (GA since 2026-02-26).
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7.0.1
 

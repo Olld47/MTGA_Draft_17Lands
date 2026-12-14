@@ -49,7 +49,7 @@
 - 数据集 manifest 与下载地址、桌面版本更新检查迁移到新仓库（Olld47）。
 - 发布流程改为**推送 `v*` tag 触发**，并在 tag 与 `tauri.conf.json` 版本不一致时失败。
 - CI 收敛：`ci.yml` 统一承载 Python 矩阵测试（3 平台 × 3.12/3.13/3.14），取代原来的 `python-{macos,windows}.yml`。
-- 修复 macOS 构建：`macos-14` runner 已于 2026-11-02 退役，改用 `macos-15`；Rust 固定到 1.98.0，避免 rustc 1.100 改变 bundle 资源落点导致内嵌解释器不可达。
+- 修复 macOS 构建：`macos-14` runner 已于 2026-11-02 退役，改用 `macos-26`；Rust 固定到 1.98.0，避免 rustc 1.100 改变 bundle 资源落点导致内嵌解释器不可达。
 - 桌面端版本号提升至 1.0.8。
 
 ### 说明 | Notes
@@ -104,7 +104,7 @@ This merge brings in 289 upstream commits. The core change replaces advisor and 
 - Dataset manifest, download URLs and the desktop update check moved to the new Olld47 repository.
 - Releases are now cut by pushing a `v*` tag, and the run fails when the tag disagrees with `tauri.conf.json`.
 - CI consolidated: `ci.yml` runs the Python matrix (3 platforms × 3.12/3.13/3.14), replacing `python-{macos,windows}.yml`.
-- Fixed the macOS build: the `macos-14` runner was retired on 2026-11-02 (now `macos-15`), and Rust is pinned to 1.98.0 because rustc 1.100 changed where bundle resources land, leaving the embedded interpreter unreachable.
+- Fixed the macOS build: the `macos-14` runner was retired on 2026-11-02 (now `macos-26`), and Rust is pinned to 1.98.0 because rustc 1.100 changed where bundle resources land, leaving the embedded interpreter unreachable.
 - Desktop version bumped to 1.0.8.
 
 **Notes**
