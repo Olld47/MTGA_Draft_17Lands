@@ -127,13 +127,38 @@ LOG_LOCATION_WINDOWS = os.path.join(
 LOG_LOCATION_OSX = os.path.join(
     "Library", "Logs", "Wizards of the Coast", "MTGA", LOG_NAME
 )
+LOG_LOCATION_APPDATA_SUFFIX = os.path.join(
+    "AppData", "LocalLow", "Wizards Of The Coast", "MTGA", LOG_NAME
+)
+# The MTG Arena Steam app id: the Linux log lives inside its Proton prefix.
+MTGA_STEAM_APPID = "2141910"
+
+# Steam roots, relative to the home directory.
+STEAM_ROOTS_LINUX = [
+    os.path.join(".local", "share", "Steam"),
+    os.path.join(".steam", "steam"),
+    os.path.join(".steam", "root"),
+    os.path.join(".steam", "debian-installation"),
+    os.path.join(".var", "app", "com.valvesoftware.Steam", ".local", "share", "Steam"),
+    os.path.join("snap", "steam", "common", ".local", "share", "Steam"),
+]
+
+# Wine prefixes (Lutris, Bottles) that may hold a Windows install of Arena.
+WINE_PREFIXES_LINUX = [
+    ".wine",
+    os.path.join("Games", "*"),  # Lutris
+    os.path.join(
+        ".var", "app", "com.usebottles.bottles", "data", "bottles", "bottles", "*"
+    ),  # Bottles
+]
+
 LOG_LOCATION_LINUX = os.path.join(
     ".local",
     "share",
     "Steam",
     "steamapps",
     "compatdata",
-    "2141910",
+    MTGA_STEAM_APPID,
     "pfx",
     "drive_c",
     "users",
@@ -176,6 +201,10 @@ __all__ = [
     "LOG_LOCATION_WINDOWS",
     "LOG_LOCATION_OSX",
     "LOG_LOCATION_LINUX",
+    "LOG_LOCATION_APPDATA_SUFFIX",
+    "MTGA_STEAM_APPID",
+    "STEAM_ROOTS_LINUX",
+    "WINE_PREFIXES_LINUX",
     "WINDOWS_DRIVES",
     "WINDOWS_PROGRAM_FILES",
     "PLATFORM_LOG_DICT",

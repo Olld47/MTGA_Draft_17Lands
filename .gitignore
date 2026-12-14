@@ -203,3 +203,10 @@ AGENTS.md
 
 # OMP
 .omp/
+
+# Local Superpowers plans, specs, and working files
+superpowers/
+.superpowers/
+
+# Node (Tools/TierScraper17Lands)
+node_modules/

@@ -3,14 +3,15 @@ import json
 import gzip
 import hashlib
 import io
+import logging
+import math
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
 import requests
-import logging
 
 from src import constants
 from src.configuration import CONFIG_LOCK, write_configuration
@@ -54,7 +55,6 @@ def validate_dataset_payload(data):
     """Check the structure consumed by Dataset before replacing a working cache."""
     import math
     from datetime import date
-
     if not isinstance(data, dict) or not isinstance(data.get("meta"), dict):
         raise ValueError("Dataset must contain metadata")
     meta = data["meta"]
@@ -99,8 +99,7 @@ def validate_dataset_payload(data):
             raise ValueError("Invalid archetype statistics")
         if any(
             not valid_number(value)
-            for stats in colors.values()
-            for value in stats.values()
+            for stats in colors.values() for value in stats.values()
         ):
             raise ValueError("Invalid archetype statistic value")
         if "cmc" in card and not valid_number(card["cmc"]):
@@ -116,21 +115,16 @@ def validate_dataset_payload(data):
 class DatasetUpdater:
     def __init__(self, config):
         self.config = config
-        self.local_manifest_path = os.path.join(
-            constants.SETS_FOLDER, "local_manifest.json"
-        )
+        self.local_manifest_path = os.path.join(constants.SETS_FOLDER, "local_manifest.json")
 
     def get_local_manifest(self):
-        if os.path.exists(self.local_manifest_path):
-            try:
-                with open(self.local_manifest_path, "r") as f:
-                    manifest = json.load(f)
-                if isinstance(manifest, dict) and isinstance(
-                    manifest.get("datasets"), dict
-                ):
-                    return manifest
-            except Exception:
-                pass
+        try:
+            with open(self.local_manifest_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and isinstance(data.get("datasets"), dict):
+                return data
+        except (OSError, ValueError):
+            pass
         return {"datasets": {}}
 
     def save_local_manifest(self, manifest_data):
@@ -193,8 +187,7 @@ class DatasetUpdater:
                 )
                 if (
                     report_resp.status_code == 200
-                    and report_resp.json().get("pipeline_run", {}).get("status")
-                    == "FAILED"
+                    and report_resp.json().get("pipeline_run", {}).get("status") == "FAILED"
                 ):
                     progress_callback("⚠️ Server sync failed today. Using cached data.")
             except Exception as health_e:
@@ -236,9 +229,7 @@ class DatasetUpdater:
                         continue
                     progress_callback(f"Downloading {key}...")
                     payload = self._download(file_info["filename"], file_info["hash"])
-                    fd, tmp_path = tempfile.mkstemp(
-                        dir=constants.SETS_FOLDER, suffix=".tmp"
-                    )
+                    fd, tmp_path = tempfile.mkstemp(dir=constants.SETS_FOLDER, suffix=".tmp")
                     with os.fdopen(fd, "wb") as f:
                         f.write(payload)
                     with CONFIG_LOCK:

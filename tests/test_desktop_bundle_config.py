@@ -457,21 +457,22 @@ UI_SCALE_VITE_CONFIG = os.path.join(DESKTOP, "vite.config.ts")
 
 
 def test_pre_release_workflow_guards_its_deliberate_differences():
-    """publish-pre-release.yml mirrors publish-release.yml to test the release
-    package on the pre-release branch, but must keep its three deliberate
-    differences: trigger on pre-release only, tag v<version>-pre, and publish
-    as prerelease — reverting any of them to the real-release shape would fire
-    the harness on ordinary work or collide with the future v<version> tag.
+    """publish-pre-release.yml must keep its deliberate differences from the
+    real release: a pre-v* tag instead of v*, prerelease publication, and a
+    tag that is validated against tauri.conf.json. Reverting any of them would
+    fire the harness on ordinary work or collide with the real release tag.
     The release-notes extraction regex must stay in sync with the real release
     path (the `\$` -> `$` fix applies to both)."""
     pre = _read(os.path.join(WORKFLOWS, "publish-pre-release.yml"))
     release = _read(PUBLISH_WORKFLOW)
 
-    assert _push_branches(pre) == {"pre-release"}
+    assert re.search(r'(?m)^\s+tags:\n\s+- "pre-v\*"', pre), (
+        "pre-release must trigger on a pre-v* tag"
+    )
     assert "workflow_dispatch:" in pre
     assert "softprops/action-gh-release@v3" in pre
     assert "prerelease: true" in pre
-    assert "f'v{version}-pre'" in pre
+    assert "pre-v{version}" in pre
     assert "body_path: release_body.md" in pre
     assert "generate_release_notes: true" in pre
 
@@ -532,4 +533,93 @@ def test_ui_scale_clamp_injection_is_wired_into_the_build():
     )
     assert "transformIndexHtml" in config, (
         "the clamp must be wired as an index.html transform"
+    )
+
+
+# --- Release vs pre-release tags, and the research workflows -----------------
+
+
+def test_release_and_pre_release_tag_patterns_are_mutually_exclusive():
+    """A v* release tag and a pre-v* pre-release tag must never both fire.
+
+    The pre- prefix sits outside the release workflow's glob, so no negative
+    pattern is needed. A change to either glob that makes them overlap would
+    publish the same tag twice, once as latest and once as prerelease.
+    """
+    release = _read(os.path.join(WORKFLOWS, "publish-release.yml"))
+    pre = _read(os.path.join(WORKFLOWS, "publish-pre-release.yml"))
+
+    release_tags = re.search(r"(?m)^\s+tags:\n((?:\s+- .+\n)+)", release)
+    pre_tags = re.search(r"(?m)^\s+tags:\n((?:\s+- .+\n)+)", pre)
+    assert release_tags and pre_tags, "both workflows must trigger on tags"
+    assert re.search(r'(?m)-\s+"v\*"', release_tags.group(1)), (
+        "release must trigger on v*"
+    )
+    assert re.search(r'(?m)-\s+"pre-v\*"', pre_tags.group(1)), (
+        "pre-release must trigger on pre-v*"
+    )
+    assert "pre-v" not in release_tags.group(1), (
+        "pre-release tags must not be excluded with a negative glob — use a "
+        "prefix outside v* so the two patterns cannot overlap"
+    )
+
+
+def test_pre_release_builds_via_reusable_workflows():
+    """The pre-release harness must call the same build workflows as CI.
+
+    It used to mirror their steps and drifted onto a retired macOS runner and
+    a floating Rust toolchain — the exact defects that broke 1.0.7.
+    """
+    pre = _read(os.path.join(WORKFLOWS, "publish-pre-release.yml"))
+    called = _workflow_call_targets(pre)
+    for platform in ("macos", "windows"):
+        assert f"build-desktop-{platform}.yml" in called, (
+            f"pre-release does not call build-desktop-{platform}.yml"
+        )
+    # Match YAML values, not the comment that explains the historical drift.
+    assert re.search(r"(?m)^\s+runs-on:\s*macos-14\s*$", pre) is None, (
+        "retired macOS 14 runner is still referenced"
+    )
+    assert re.search(r"(?m)^\s+uses:\s*dtolnay/rust-toolchain@stable", pre) is None, (
+        "a floating Rust toolchain can reintroduce the resource-placement bug"
+    )
+    assert not re.search(r"(?m)^\s+branches:\n\s+- pre-release", pre), (
+        "pre-release must be tag-triggered, not branch-triggered"
+    )
+
+
+def test_research_workflows_use_our_pages_and_our_sets():
+    """The replay/fitting workflows must fetch from this repo's Pages.
+
+    Pointing them at unrealities.github.io made them depend on another
+    project's site; pointing them at Olld47 with the upstream set list made
+    seven of ten downloads 404 (those sets have no dataset here).
+    """
+    for name in (
+        "advisor-replay.yml",
+        "lane-accuracy.yml",
+        "deck-score-features.yml",
+    ):
+        text = _read(os.path.join(WORKFLOWS, name))
+        assert "unrealities.github.io" not in text, (
+            f"{name} still downloads datasets from the upstream Pages"
+        )
+        assert "olld47.github.io/MTGA_Draft_17Lands/" in text, (
+            f"{name} does not use our Pages URL"
+        )
+        # None of the upstream-only sets may appear in the default matrix.
+        for gone in ("DFT", "FDN", "FIN", "MSH", "SOS", "TLA", "TMT"):
+            assert f'"{gone}"' not in text, (
+                f"{name} still lists {gone}, which has no dataset on our Pages"
+            )
+
+
+def test_advisor_replay_is_manual_only():
+    """A replay downloads a full 17Lands dump per set; it must not run on PRs."""
+    text = _read(os.path.join(WORKFLOWS, "advisor-replay.yml"))
+    assert re.search(r"(?m)^\s+pull_request:", text) is None, (
+        "advisor-replay must not auto-run on pull requests"
+    )
+    assert re.search(r"(?m)^\s+workflow_dispatch:", text), (
+        "advisor-replay must remain manually dispatchable"
     )

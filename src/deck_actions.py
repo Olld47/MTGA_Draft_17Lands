@@ -21,7 +21,7 @@ import logging
 from typing import Dict, List, Optional, Tuple
 
 from src import constants
-from src.advisor.mana_base import brute_force_mana_base, get_strict_colors
+from src.advisor.mana_base import calculate_dynamic_mana_base, get_strict_colors
 from src.card_logic import copy_deck, count_copies, stack_cards, take_copies
 
 logger = logging.getLogger(__name__)
@@ -237,7 +237,7 @@ class DeckActions:
             non_basic_lands = take_copies(non_basic_lands, total_lands_needed)
         needed_basics = max(0, total_lands_needed - count_copies(non_basic_lands))
 
-        basics_to_add = brute_force_mana_base(
+        basics_to_add = calculate_dynamic_mana_base(
             spells, non_basic_lands, deck_colors, forced_count=needed_basics
         )
 

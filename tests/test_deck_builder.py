@@ -25,7 +25,9 @@ def _planning_deck(name, color="G"):
     return [_planning_card(name, color) | {"count": 40}]
 
 
-def _patch_planning_variants(monkeypatch, consistency, curve=None, soup=None):
+def _patch_planning_variants(
+    monkeypatch, consistency, curve=None, soup=None, greedy=None
+):
     from src.advisor import deck_builder
 
     monkeypatch.setattr(
@@ -41,7 +43,7 @@ def _patch_planning_variants(monkeypatch, consistency, curve=None, soup=None):
     monkeypatch.setattr(
         deck_builder.DeckPlanner,
         "build_greedy",
-        staticmethod(lambda *args: (None, None)),
+        staticmethod(lambda *args: greedy if greedy is not None else (None, None)),
     )
     monkeypatch.setattr(
         deck_builder.DeckPlanner,
@@ -88,7 +90,7 @@ def test_suggest_deck_caches_ordered_results_and_reports_progress(
     monkeypatch.setattr(
         deck_builder,
         "calculate_holistic_score",
-        lambda *args: (70.0, "Stable core"),
+        lambda *args, **kwargs: (70.0, "Stable core"),
     )
 
     first_progress = []
@@ -132,16 +134,19 @@ def test_suggest_deck_applies_mana_risk_penalties_to_public_rating(
     monkeypatch.setattr(
         deck_builder,
         "calculate_holistic_score",
-        lambda *args: (70.0, "Base score"),
+        lambda *args, **kwargs: (70.0, "Base score"),
     )
 
     result = suggest_deck(pool, mock_metrics, Configuration())
 
     recommendation = next(iter(result.values()))
-    assert recommendation["rating"] == 59.0
-    assert "Color Screw (-5.0)" in recommendation["breakdown"]
-    assert "Mana Screw (-3.0)" in recommendation["breakdown"]
-    assert "Flood Risk (-3.0)" in recommendation["breakdown"]
+    # Simulated screw/flood rates no longer subtract from the score: a build
+    # must not be charged twice for the same mana base (upstream 497d13b). The
+    # rates are still reported with the deck.
+    assert recommendation["rating"] == 70.0
+    assert "Color Screw" not in recommendation["breakdown"]
+    assert "Mana Screw" not in recommendation["breakdown"]
+    assert "Flood Risk" not in recommendation["breakdown"]
 
 @pytest.fixture
 def mock_metrics():
@@ -177,7 +182,7 @@ def sample_pool():
             "deck_colors": {"All Decks": {"gihwr": 65.0}},  # Very high win rate
         }
     )
-    # 3. Add 15 low-CMC Aggro cards for the Tempo builder
+    # 3. Add 15 low-CMC Aggro cards
     for i in range(15):
         pool.append(
             {
@@ -206,7 +211,7 @@ def sample_pool():
 def test_full_deck_suggestion_pipeline(sample_pool, mock_metrics):
     """
     Passes a simulated draft pool into the engine to trigger the creation of
-    Consistency, Greedy, and Tempo deck variants.
+    Consistency and Greedy deck variants.
     """
     config = Configuration()
 
@@ -223,11 +228,34 @@ def test_full_deck_suggestion_pipeline(sample_pool, mock_metrics):
         "Consistent" in label for label in labels
     ), "Failed to build Safe Core/Consistency variant"
 
-    assert any("Safe Tempo" in label for label in labels) or any(
+    assert not any(
         "Tempo" in label for label in labels
-    ), "Failed to build Safe Tempo/Tempo variant"
+    ), "The Tempo variant is no longer suggested"
 
     assert any("Splash" in label for label in labels), "Failed to build Splash variant"
+
+
+def test_deck_score_ignores_simulated_mana_rates(sample_pool, mock_metrics, monkeypatch):
+    """The simulator's rates are shown with a deck but don't change its score."""
+    from src.advisor import deck_builder
+
+    def ratings(rate):
+        stats = dict.fromkeys(
+            ("cast_t2", "cast_t3", "cast_t4", "curve_out", "screw_t3",
+             "color_screw_t3", "flood_t5"),
+            rate,
+        )
+        monkeypatch.setattr(deck_builder, "simulate_deck", lambda *a, **kw: stats)
+        deck_builder.clear_deck_cache()
+        decks = suggest_deck(sample_pool, mock_metrics, Configuration())
+        assert all(d["stats"] == stats for d in decks.values())
+        return [(d["rating"], d["breakdown"]) for d in decks.values()]
+
+    try:
+        calm, awful = ratings(0.0), ratings(90.0)
+    finally:
+        deck_builder.clear_deck_cache()
+    assert calm and calm == awful
 
 
 def test_dynamic_mana_base_math():
@@ -373,7 +401,7 @@ def test_safe_deck_surfaces_incomplete_two_color_when_only_option():
             "G Splash W",
             14.0,
             ["G", "W"],
-            breakdown="Incomplete Deck (-20.0) | Flood Risk (-50.7)",
+            breakdown="Incomplete Deck (-20.0)",
             identity_colors=["G"],
         ),
     ]
@@ -503,7 +531,7 @@ def test_suggest_deck_rejects_pool_with_fewer_than_fifteen_playable_spells(
     monkeypatch.setattr(
         deck_builder,
         "calculate_holistic_score",
-        lambda *args: (70.0, "Stable core"),
+        lambda *args, **kwargs: (70.0, "Stable core"),
     )
 
     assert suggest_deck(pool, mock_metrics, Configuration()) == {}
@@ -528,7 +556,7 @@ def test_suggest_deck_keeps_a_non_soupy_option_when_soup_scores_higher(
     monkeypatch.setattr(
         deck_builder,
         "calculate_holistic_score",
-        lambda deck, *args: (90.0 if any(c["name"] == "Soup G" for c in deck) else 70.0, "score"),
+        lambda deck, *args, **kwargs: (90.0 if any(c["name"] == "Soup G" for c in deck) else 70.0, "score"),
     )
 
     result = suggest_deck(pool, mock_metrics, Configuration())
@@ -551,7 +579,7 @@ def test_suggest_deck_filters_near_duplicate_public_recommendations(
         deck_builder, "simulate_deck", lambda *args, **kwargs: _planning_stats()
     )
     monkeypatch.setattr(
-        deck_builder, "calculate_holistic_score", lambda *args: (70.0, "score")
+        deck_builder, "calculate_holistic_score", lambda *args, **kwargs: (70.0, "score")
     )
 
     result = suggest_deck(pool, mock_metrics, Configuration())
@@ -585,7 +613,7 @@ def test_suggest_deck_promotes_nearby_safe_deck_and_preserves_two_color_identity
     monkeypatch.setattr(
         deck_builder,
         "calculate_holistic_score",
-        lambda deck, *args: (90.0 if any(c["name"] == "Soup G" for c in deck) else 85.0, "score"),
+        lambda deck, *args, **kwargs: (90.0 if any(c["name"] == "Soup G" for c in deck) else 85.0, "score"),
     )
 
     label, recommendation = next(iter(suggest_deck(pool, mock_metrics, Configuration()).items()))
@@ -605,14 +633,18 @@ def test_suggest_deck_exposes_complete_and_incomplete_variants(
     pool = [_planning_card(f"Pool {index}") for index in range(15)]
     complete = _planning_two_color_deck("Complete")
     incomplete = _planning_two_color_deck("Incomplete")
-    _patch_planning_variants(monkeypatch, complete, curve=incomplete)
+    # The Tempo/curve variant was removed (upstream c0b2d04), so the second
+    # class now has to come from the soup path.
+    _patch_planning_variants(
+        monkeypatch, complete, greedy=(incomplete, "U")
+    )
     monkeypatch.setattr(
         deck_builder, "simulate_deck", lambda *args, **kwargs: _planning_stats()
     )
     monkeypatch.setattr(
         deck_builder,
         "calculate_holistic_score",
-        lambda deck, *args: (
+        lambda deck, *args, **kwargs: (
             70.0,
             "Incomplete Deck (-20.0)"
             if any(c["name"] == "Incomplete G" for c in deck)
@@ -637,7 +669,7 @@ def test_suggest_deck_reports_all_public_result_categories(
     pool = [_planning_card(f"Pool {index}") for index in range(15)]
     _patch_planning_variants(monkeypatch, _planning_two_color_deck("Core"))
     monkeypatch.setattr(deck_builder, "simulate_deck", lambda *args, **kwargs: _planning_stats())
-    monkeypatch.setattr(deck_builder, "calculate_holistic_score", lambda *args: (70.0, "score"))
+    monkeypatch.setattr(deck_builder, "calculate_holistic_score", lambda *args, **kwargs: (70.0, "score"))
     progress = []
 
     result = suggest_deck(pool, mock_metrics, Configuration(), progress_callback=progress.append)
@@ -658,7 +690,7 @@ def test_suggest_deck_uses_one_planner_owned_cache_for_public_adapter(
     pool = [_planning_card(f"Pool {index}") for index in range(15)]
     _patch_planning_variants(monkeypatch, _planning_two_color_deck("Core"))
     monkeypatch.setattr(deck_builder, "simulate_deck", lambda *args, **kwargs: _planning_stats())
-    monkeypatch.setattr(deck_builder, "calculate_holistic_score", lambda *args: (70.0, "score"))
+    monkeypatch.setattr(deck_builder, "calculate_holistic_score", lambda *args, **kwargs: (70.0, "score"))
     suggest_deck(pool, mock_metrics, Configuration())
     messages = []
 
@@ -677,7 +709,7 @@ def test_clearing_public_planner_cache_recomputes_recommendation(
     pool = [_planning_card(f"Pool {index}") for index in range(15)]
     _patch_planning_variants(monkeypatch, _planning_two_color_deck("Core"))
     monkeypatch.setattr(deck_builder, "simulate_deck", lambda *args, **kwargs: _planning_stats())
-    monkeypatch.setattr(deck_builder, "calculate_holistic_score", lambda *args: (70.0, "score"))
+    monkeypatch.setattr(deck_builder, "calculate_holistic_score", lambda *args, **kwargs: (70.0, "score"))
     first_messages = []
     suggest_deck(pool, mock_metrics, Configuration(), progress_callback=first_messages.append)
     deck_builder.clear_deck_cache()
@@ -699,7 +731,7 @@ def test_public_suggest_deck_adapter_preserves_keyword_contract(
     pool = [_planning_card(f"Pool {index}") for index in range(15)]
     _patch_planning_variants(monkeypatch, _planning_two_color_deck("Core"))
     monkeypatch.setattr(deck_builder, "simulate_deck", lambda *args, **kwargs: _planning_stats())
-    monkeypatch.setattr(deck_builder, "calculate_holistic_score", lambda *args: (70.0, "score"))
+    monkeypatch.setattr(deck_builder, "calculate_holistic_score", lambda *args, **kwargs: (70.0, "score"))
 
     result = suggest_deck(
         pool,

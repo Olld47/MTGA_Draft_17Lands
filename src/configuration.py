@@ -100,6 +100,9 @@ class Settings(BaseModel):
 
     # System Paths (Restored)
     arena_log_location: str = ""
+    # True when the user set arena_log_location manually in Settings; a pinned
+    # location outranks auto-discovery and is never overwritten by it.
+    arena_log_pinned: bool = False
     database_location: str = ""
 
     # Tracks the app version of the last successful launch so we can run one-time
@@ -187,7 +190,6 @@ class Features(BaseModel):
     """This class represents a collection of features that can be enabled or disabled within the overlay"""
 
     override_scale_factor: float = 0.0
-    hotkey_enabled: bool = True
     images_enabled: bool = True
 
 

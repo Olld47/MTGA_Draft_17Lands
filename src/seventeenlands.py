@@ -9,6 +9,7 @@ import os
 import json
 import logging
 import tempfile
+import math
 from typing import List, Dict, Any, Optional
 from src.utils import is_cache_stale, normalize_color_string, sanitize_card_name
 from src.constants import BASE_DIR, GITHUB_REPO_URL
@@ -42,6 +43,33 @@ class Seventeenlands:
             not isinstance(card, dict) for card in payload
         ):
             raise ValueError("Invalid 17Lands card data: expected a list of card objects")
+        # Validate every row before caching or mutating a caller's ratings.
+        # Missing/null statistics are legitimate for cards with few games.
+        numeric_fields = (
+            "ever_drawn_win_rate", "opening_hand_win_rate", "win_rate",
+            "never_drawn_win_rate", "drawn_win_rate", "avg_seen", "avg_pick",
+            "drawn_improvement_win_rate", "ever_drawn_game_count", "drawn_game_count",
+        )
+        for card in payload:
+            if not isinstance(card.get("name"), str) or not card["name"].strip():
+                raise ValueError("Invalid 17Lands card data: missing card name")
+            for field in ("url", "url_back"):
+                if card.get(field) is not None and not isinstance(card[field], str):
+                    raise ValueError(f"Invalid 17Lands card data: {field} must be text")
+            for field in numeric_fields:
+                value = card.get(field)
+                if value is None:
+                    continue
+                try:
+                    number = float(value)
+                    valid = not isinstance(value, bool) and math.isfinite(number)
+                    if field.endswith("game_count"):
+                        valid = valid and number >= 0 and number.is_integer()
+                        int(value)  # Must also support the consumer's integer conversion.
+                except (ValueError, TypeError, OverflowError):
+                    valid = False
+                if not valid:
+                    raise ValueError(f"Invalid 17Lands card data: invalid {field}")
         return payload
 
     def download_set_data(
@@ -125,15 +153,21 @@ class Seventeenlands:
                     if cached_data and len(cached_data) > 0:
                         logger.info(f"Using cached 17Lands data for {cache_name}")
                         return cached_data, True
-        except (json.JSONDecodeError, ValueError, OSError):
-            pass  # Cache corrupt or unreadable, fetch new
+        except (OSError, ValueError) as error:
+            logger.warning("Ignoring unusable 17Lands cache %s: %s", cache_name, error)
 
         # Build URL. Card ratings live at /api/card_data with an `event_type`
         # param and a time_period preset (ALL_TIME, LATEST_EVENT, ...). The old
         # /card_ratings/data route still answers 200 but ignores the colors and
         # time_period filters, so it must not be used.
+        #
+        # `expansion` is matched case-sensitively by 17Lands and must be sent
+        # exactly as listed by /data/filters. Regular sets are already
+        # uppercase codes, but 'Cube - Powered', 'Cube', 'Cube - Planar',
+        # 'Chaos', 'Ravnica' and 'Remix - Artifacts' are not; uppercasing them
+        # returns 200 with an empty list (and '0 cards matched' in the UI).
         url = (
-            f"{self.URL_BASE}/api/card_data?expansion={set_code.upper()}"
+            f"{self.URL_BASE}/api/card_data?expansion={set_code}"
             f"&event_type={draft_format}&time_period={time_period}"
         )
         if color != "All" and color != "All Decks":
@@ -156,13 +190,13 @@ class Seventeenlands:
                     json.dump(data, f)
                 os.replace(temp_path, cache_path)
             except OSError as error:
-                logger.warning("Could not cache 17Lands data for %s: %s", cache_name, error)
+                logger.warning("Could not save 17Lands cache %s: %s", cache_name, error)
             finally:
                 if temp_path and os.path.exists(temp_path):
                     try:
                         os.remove(temp_path)
-                    except OSError:
-                        pass
+                    except OSError as error:
+                        logger.warning("Could not remove temporary cache file: %s", error)
 
         return data, False
 
