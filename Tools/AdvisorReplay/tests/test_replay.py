@@ -112,3 +112,38 @@ def test_rank_and_regret():
     assert [replay.rank_of(scores, n) for n in "abc"] == [0, 2, 1]
     assert replay.regret(scores, "a") == 0
     assert replay.regret(scores, "b") == pytest.approx(2 / 0.8165, rel=1e-3)
+
+
+def test_replay_binds_advisor_api_from_real_modules(app):
+    """The desktop branch does not re-export advisor symbols from card_logic.
+
+    Replay used to call card_logic.identify_top_pairs and the build_variant_*
+    names through that hub, which broke the CI Tools suite as soon as the
+    desktop branch removed the re-exports. Bind them from deck_scorer and
+    deck_builder directly so replay does not depend on that compatibility
+    layer.
+    """
+    from src import card_logic
+
+    required = {
+        "identify_top_pairs",
+        "build_variant_consistency",
+        "build_variant_curve",
+        "build_variant_greedy",
+        "build_variant_soup",
+        "calculate_holistic_score",
+    }
+    assert required <= set(vars(app.card_logic)), (
+        "replay's advisor facade is missing "
+        f"{sorted(required - set(vars(app.card_logic)))}"
+    )
+    # These are the real functions, not whatever card_logic happens to expose.
+    from src.advisor.deck_scorer import identify_top_pairs
+    from src.advisor.deck_builder import build_variant_consistency
+
+    assert app.card_logic.identify_top_pairs is identify_top_pairs
+    assert app.card_logic.build_variant_consistency is build_variant_consistency
+    assert getattr(card_logic, "identify_top_pairs", None) is None, (
+        "this guard assumes card_logic does not re-export the advisor API; "
+        "if it does again, replay should still bind from the real modules"
+    )

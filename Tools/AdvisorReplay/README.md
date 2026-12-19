@@ -161,8 +161,11 @@ one copy of the advisor takes about 20 seconds.
 | `tests/` | Tests for the replay and lane scripts: `poetry run pytest Tools/AdvisorReplay/tests`. |
 
 `replay.py` uses only the app's public entry points: `DraftAdvisor`,
-`SetMetrics`, `Dataset` and the quick deck builders in `src.card_logic`. If one
-of those changes, `replay.py` needs to change with it.
+`SetMetrics`, `Dataset`, `identify_top_pairs` and `calculate_holistic_score`
+from `src.advisor.deck_scorer`, and the `build_variant_*` builders from
+`src.advisor.deck_builder`. The desktop branch does not re-export those from
+`src.card_logic`, so replay binds them from their real modules. If one of those
+changes, `replay.py` needs to change with it.
 
 
 ## Lane accuracy

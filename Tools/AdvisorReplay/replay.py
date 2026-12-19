@@ -33,16 +33,36 @@ class App:
     """The advisor, deck builder and card data, from the src/ on sys.path."""
 
     def __init__(self, dataset_path):
-        from src import card_logic, constants
+        from types import SimpleNamespace
+
+        from src import constants
+        from src.advisor.deck_builder import (
+            build_variant_consistency,
+            build_variant_curve,
+            build_variant_greedy,
+            build_variant_soup,
+        )
+        from src.advisor.deck_scorer import (
+            calculate_holistic_score,
+            identify_top_pairs,
+        )
         from src.advisor.engine import DraftAdvisor
         from src.dataset import Dataset
         from src.set_metrics import SetMetrics
 
-        self.card_logic, self.constants, self.DraftAdvisor = (
-            card_logic,
-            constants,
-            DraftAdvisor,
+        # The desktop branch deliberately does not re-export the advisor API
+        # from src.card_logic (it caused import cycles and pulled the whole
+        # advisor stack into a low-level module). Bind the real modules here
+        # instead, so the replay keeps working without depending on that hub.
+        self.card_logic = SimpleNamespace(
+            identify_top_pairs=identify_top_pairs,
+            build_variant_consistency=build_variant_consistency,
+            build_variant_curve=build_variant_curve,
+            build_variant_greedy=build_variant_greedy,
+            build_variant_soup=build_variant_soup,
+            calculate_holistic_score=calculate_holistic_score,
         )
+        self.constants, self.DraftAdvisor = constants, DraftAdvisor
         self.dataset = Dataset()
         with tempfile.TemporaryDirectory() as tmp:
             # Dataset.open_file reads plain JSON only.

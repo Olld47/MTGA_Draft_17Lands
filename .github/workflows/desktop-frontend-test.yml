@@ -1,8 +1,7 @@
 # Runs the desktop frontend test suite (Vitest + TypeScript type-check) on an
 # Ubuntu runner. The desktop app targets macOS and Windows, not Linux, but these
 # are headless jsdom unit tests — they never launch the app, so a cheap Linux
-# runner is fine. The Python bridge tests run inside `pytest` in
-# python-macos.yml / python-windows.yml.
+# runner is fine. The Python suite, including the bridge tests, runs in ci.yml.
 
 name: Desktop Frontend Tests
 
