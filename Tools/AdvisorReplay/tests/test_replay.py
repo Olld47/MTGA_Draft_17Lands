@@ -112,3 +112,66 @@ def test_rank_and_regret():
     assert [replay.rank_of(scores, n) for n in "abc"] == [0, 2, 1]
     assert replay.regret(scores, "a") == 0
     assert replay.regret(scores, "b") == pytest.approx(2 / 0.8165, rel=1e-3)
+
+
+def test_replay_binds_advisor_api_from_real_modules(app):
+    """Replay binds every advisor symbol from the module that owns it.
+
+    It used to reach all six through src.card_logic, which the desktop branch
+    stopped re-exporting (import cycles). A presence-only check would let a
+    wrong callable pass CI and quietly produce bad deck results, so assert
+    identity for each one. The four builders are bound lazily in quick_build
+    so old app copies without src.mana_cost can still be replayed; exercise
+    that path too.
+    """
+    from src.advisor.deck_scorer import (
+        calculate_holistic_score,
+        identify_top_pairs,
+    )
+
+    assert app.card_logic.identify_top_pairs is identify_top_pairs
+    assert app.card_logic.calculate_holistic_score is calculate_holistic_score
+
+    # Trigger the lazy binding, then check each builder against its owner.
+    from src.advisor import deck_builder
+
+    app.quick_build(_SAMPLE_POOL)
+    for name in (
+        "build_variant_consistency",
+        "build_variant_curve",
+        "build_variant_greedy",
+        "build_variant_soup",
+    ):
+        assert getattr(app.card_logic, name) is getattr(deck_builder, name), name
+
+
+_SAMPLE_POOL = [
+    {
+        "name": f"Card {i}",
+        "colors": ["W", "U"],
+        "types": ["Creature"],
+        "mana_cost": "{1}{W}",
+        "cmc": 2,
+        "deck_colors": {"All Decks": {"gihwr": 55.0}},
+    }
+    for i in range(15)
+]
+
+
+def test_app_facade_defers_the_builders():
+    """The four variant builders are bound lazily, not in App.__init__.
+
+    deck_builder imports src.mana_cost at module load. Copies of the app from
+    before that module existed are still replayed via --src; deferring the
+    builders to quick_build() keeps those copies replayable without --simulate.
+    Use a fresh App: the module-scoped fixture is shared with tests that call
+    quick_build() and would already have populated the facade.
+    """
+    fresh = replay.App(DATASET)
+    for name in (
+        "build_variant_consistency",
+        "build_variant_curve",
+        "build_variant_greedy",
+        "build_variant_soup",
+    ):
+        assert name not in vars(fresh.card_logic), name

@@ -33,16 +33,31 @@ class App:
     """The advisor, deck builder and card data, from the src/ on sys.path."""
 
     def __init__(self, dataset_path):
-        from src import card_logic, constants
+        from types import SimpleNamespace
+
+        from src import constants
+        from src.advisor.deck_scorer import (
+            calculate_holistic_score,
+            identify_top_pairs,
+        )
         from src.advisor.engine import DraftAdvisor
         from src.dataset import Dataset
         from src.set_metrics import SetMetrics
 
-        self.card_logic, self.constants, self.DraftAdvisor = (
-            card_logic,
-            constants,
-            DraftAdvisor,
+        # The desktop branch deliberately does not re-export the advisor API
+        # from src.card_logic (it caused import cycles and pulled the whole
+        # advisor stack into a low-level module). Bind the real modules here
+        # instead, so the replay keeps working without depending on that hub.
+        #
+        # deck_builder is deliberately NOT imported here: it imports
+        # src.mana_cost at module load, which copies of the app from before
+        # November 2026 lack. Replaying those copies must still work (short of
+        # --simulate), so bind the builders lazily in quick_build() below.
+        self.card_logic = SimpleNamespace(
+            identify_top_pairs=identify_top_pairs,
+            calculate_holistic_score=calculate_holistic_score,
         )
+        self.constants, self.DraftAdvisor = constants, DraftAdvisor
         self.dataset = Dataset()
         with tempfile.TemporaryDirectory() as tmp:
             # Dataset.open_file reads plain JSON only.
@@ -106,6 +121,13 @@ class App:
     def quick_build(self, pool):
         """(score, deck, colors) of the best of the app's quick deck builds."""
         cl = self.card_logic
+        # Bound here, not in __init__: see the note on the facade above.
+        from src.advisor import deck_builder
+
+        cl.build_variant_consistency = deck_builder.build_variant_consistency
+        cl.build_variant_curve = deck_builder.build_variant_curve
+        cl.build_variant_greedy = deck_builder.build_variant_greedy
+        cl.build_variant_soup = deck_builder.build_variant_soup
         builds = []
         for pair in cl.identify_top_pairs(pool, self.metrics):
             builds.append(
@@ -146,14 +168,21 @@ class App:
         ]
         pips = mana_color_demand(spells)
         colors = sorted((c for c in pips if pips[c] > 0), key=lambda c: -pips[c])
-        return self.scorer.calculate_holistic_score(
+        return self.card_logic.calculate_holistic_score(
             deck, colors, pool_size, self.metrics
         )[0]
 
     def suggest(self, pool):
         """Suggest Deck's decks for the pool, best first, as the app shows them."""
-        self.deck_builder.clear_deck_cache()
-        return self.deck_builder.suggest_deck(pool, self.metrics, None, "PremierDraft")
+        from src.advisor import deck_builder
+
+        # Suggest Deck's simulator stats and sideboards are only shown in the
+        # app; they don't rank its decks. Skipping them keeps the decks and their
+        # order and makes Suggest Deck about twenty times faster.
+        deck_builder.simulate_deck = lambda *args, **kwargs: {}
+        deck_builder.get_sideboard = lambda *args, **kwargs: []
+        deck_builder.clear_deck_cache()
+        return deck_builder.suggest_deck(pool, self.metrics, None, "PremierDraft")
 
     def pool_gihwr(self, pool):
         """Mean GIH WR of the best 23 cards castable in one color pair (a yardstick)."""

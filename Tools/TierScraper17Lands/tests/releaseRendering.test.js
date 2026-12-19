@@ -3,15 +3,24 @@ const fs = require('fs');
 const path = require('path');
 
 const source = fs.readFileSync(path.join(__dirname, '../../../server/templates/app.js'), 'utf8');
+const i18nSource = fs.readFileSync(path.join(__dirname, '../../../server/templates/i18n.js'), 'utf8');
 let render;
 let start;
+
+// app.js renders dynamic text through I18N, which the real page loads from
+// i18n.js before app.js. Execute the real i18n.js in a jsdom window so the
+// test exercises the same escapeHtml/t() boundary as the deployed page; the
+// unfilled sentinel makes t() fall back to raw keys, which is fine here.
+const fakeWindow = { location: { search: '' }, I18N: undefined };
+new Function('window', 'document', i18nSource)(fakeWindow, document);
+const I18N = fakeWindow.I18N;
 
 beforeEach(() => {
     document.body.innerHTML = '<div id="releases-list"></div>';
     const listener = jest.spyOn(document, 'addEventListener').mockImplementation((name, callback) => {
         if (name === 'DOMContentLoaded') start = callback;
     });
-    render = new Function('document', 'fetch', source + '\nreturn {formatMarkdown, renderAssets};')(document, (...args) => global.fetch(...args));
+    render = new Function('document', 'fetch', 'I18N', source + '\nreturn {formatMarkdown, renderAssets};')(document, (...args) => global.fetch(...args), I18N);
     listener.mockRestore();
 });
 
@@ -21,7 +30,11 @@ function expectSafe(container) {
         for (const attr of node.attributes) expect(attr.name).not.toMatch(/^on/i);
     }
     for (const link of container.querySelectorAll('a')) {
-        expect(link.getAttribute('href')).toMatch(/^(https?:\/\/|#)/);
+        const href = link.getAttribute('href');
+        // A surviving href must start with a safe protocol. Quotes inside the
+        // value stay part of the href string (the DOM never parses them as
+        // separate attributes).
+        expect(href === null || /^(https?:\/\/|#)/.test(href)).toBe(true);
     }
 }
 
