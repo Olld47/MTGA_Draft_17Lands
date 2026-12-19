@@ -175,3 +175,44 @@ def test_app_facade_defers_the_builders():
         "build_variant_soup",
     ):
         assert name not in vars(fresh.card_logic), name
+
+
+def test_builder_api_falls_back_to_card_logic_on_old_copies(app, monkeypatch):
+    """Old copies predate src.mana_cost and re-export builders on card_logic.
+
+    _builder_api() probes for that module so replaying an old copy via --src
+    does not abort in App.__init__ or quick_build with ModuleNotFoundError.
+    """
+    import builtins
+
+    from src import card_logic
+
+    real_import = builtins.__import__
+
+    def no_mana_cost(name, *args, **kwargs):
+        if name == "src.mana_cost" or name.startswith("src.mana_cost."):
+            raise ModuleNotFoundError("No module named 'src.mana_cost'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_mana_cost)
+    # This branch deliberately stopped re-exporting; an old copy still has
+    # them on card_logic, so stand in for that shape.
+    from src.advisor import deck_builder
+
+    for name in (
+        "build_variant_consistency",
+        "build_variant_curve",
+        "build_variant_greedy",
+        "build_variant_soup",
+    ):
+        monkeypatch.setattr(card_logic, name, getattr(deck_builder, name), raising=False)
+
+    builder, builders = app._builder_api()
+    assert builder is None
+    for name in (
+        "build_variant_consistency",
+        "build_variant_curve",
+        "build_variant_greedy",
+        "build_variant_soup",
+    ):
+        assert builders[name] is getattr(card_logic, name), name

@@ -44,15 +44,6 @@ class App:
         from src.dataset import Dataset
         from src.set_metrics import SetMetrics
 
-        # The desktop branch deliberately does not re-export the advisor API
-        # from src.card_logic (it caused import cycles and pulled the whole
-        # advisor stack into a low-level module). Bind the real modules here
-        # instead, so the replay keeps working without depending on that hub.
-        #
-        # deck_builder is deliberately NOT imported here: it imports
-        # src.mana_cost at module load, which copies of the app from before
-        # November 2026 lack. Replaying those copies must still work (short of
-        # --simulate), so bind the builders lazily in quick_build() below.
         self.card_logic = SimpleNamespace(
             identify_top_pairs=identify_top_pairs,
             calculate_holistic_score=calculate_holistic_score,
@@ -69,14 +60,12 @@ class App:
         if not self.dataset.get_card_ratings():
             raise SystemExit(f"Could not load dataset {dataset_path}")
         self.metrics = SetMetrics(self.dataset)
-        from src.advisor import deck_builder, deck_scorer
+        # deck_scorer exists in both old and new copies (it does not import
+        # src.mana_cost). deck_builder does on new copies, so it is bound
+        # lazily by _builder_api() to keep old copies replayable.
+        from src.advisor import deck_scorer
 
-        # Suggest Deck's simulator stats and sideboards are only shown in the
-        # app; they don't rank its decks. Skipping them leaves the decks and their
-        # order as they were and makes Suggest Deck about twenty times faster.
-        deck_builder.simulate_deck = lambda *args, **kwargs: {}
-        deck_builder.get_sideboard = lambda *args, **kwargs: []
-        self.deck_builder, self.scorer = deck_builder, deck_scorer
+        self.scorer = deck_scorer
 
         # The dump names double-faced cards by their front face only.
         self.full_names = {}
@@ -84,6 +73,48 @@ class App:
             name = card.get(constants.DATA_FIELD_NAME, "")
             self.full_names.setdefault(name.split(" // ")[0], name)
         self.unmatched = Counter()
+
+    def _builder_api(self):
+        """Return (deck_builder module or None, builders dict).
+
+        New copies (with src.mana_cost) expose the builders from
+        src.advisor.deck_builder. Older copies, replayed via --src, predate
+        that module and re-export the same builders from src.card_logic. Detect
+        which shape is present instead of importing deck_builder eagerly: an
+        old copy's replay must not abort before it even starts.
+        """
+        from src import card_logic
+
+        try:
+            import src.mana_cost  # noqa: F401  (capability probe)
+        except ImportError:
+            # Legacy copy: the builders live on card_logic, which does not
+            # pull in mana_cost on this version.
+            names = (
+                "build_variant_consistency",
+                "build_variant_curve",
+                "build_variant_greedy",
+                "build_variant_soup",
+            )
+            missing = [n for n in names if not hasattr(card_logic, n)]
+            if missing:
+                raise SystemExit(
+                    f"this app copy has neither src.mana_cost nor the legacy "
+                    f"builders on card_logic: {missing}"
+                )
+            return None, {n: getattr(card_logic, n) for n in names}
+
+        from src.advisor import deck_builder
+
+        return deck_builder, {
+            n: getattr(deck_builder, n)
+            for n in (
+                "build_variant_consistency",
+                "build_variant_curve",
+                "build_variant_greedy",
+                "build_variant_soup",
+            )
+        }
 
     def cards(self, names):
         """Card dicts for dump names; names missing from the dataset are dropped."""
@@ -121,13 +152,9 @@ class App:
     def quick_build(self, pool):
         """(score, deck, colors) of the best of the app's quick deck builds."""
         cl = self.card_logic
-        # Bound here, not in __init__: see the note on the facade above.
-        from src.advisor import deck_builder
-
-        cl.build_variant_consistency = deck_builder.build_variant_consistency
-        cl.build_variant_curve = deck_builder.build_variant_curve
-        cl.build_variant_greedy = deck_builder.build_variant_greedy
-        cl.build_variant_soup = deck_builder.build_variant_soup
+        _, builders = self._builder_api()
+        for name, fn in builders.items():
+            setattr(cl, name, fn)
         builds = []
         for pair in cl.identify_top_pairs(pool, self.metrics):
             builds.append(
@@ -174,15 +201,30 @@ class App:
 
     def suggest(self, pool):
         """Suggest Deck's decks for the pool, best first, as the app shows them."""
-        from src.advisor import deck_builder
+        builder, _ = self._builder_api()
+        if builder is None:
+            # Legacy copy: card_logic holds the re-exported suggest_deck.
+            from src import card_logic
+
+            clear_cache = getattr(card_logic, "clear_deck_cache", lambda: None)
+            clear_cache()
+            return card_logic.suggest_deck(pool, self.metrics, None, "PremierDraft")
 
         # Suggest Deck's simulator stats and sideboards are only shown in the
         # app; they don't rank its decks. Skipping them keeps the decks and their
-        # order and makes Suggest Deck about twenty times faster.
-        deck_builder.simulate_deck = lambda *args, **kwargs: {}
-        deck_builder.get_sideboard = lambda *args, **kwargs: []
-        deck_builder.clear_deck_cache()
-        return deck_builder.suggest_deck(pool, self.metrics, None, "PremierDraft")
+        # order and makes Suggest Deck about twenty times faster. Restore the
+        # originals afterwards: an ordinary in-process suggestion shares this
+        # module and still needs its simulation stats and sideboards.
+        original_simulate = builder.simulate_deck
+        original_sideboard = builder.get_sideboard
+        builder.simulate_deck = lambda *args, **kwargs: {}
+        builder.get_sideboard = lambda *args, **kwargs: []
+        try:
+            builder.clear_deck_cache()
+            return builder.suggest_deck(pool, self.metrics, None, "PremierDraft")
+        finally:
+            builder.simulate_deck = original_simulate
+            builder.get_sideboard = original_sideboard
 
     def pool_gihwr(self, pool):
         """Mean GIH WR of the best 23 cards castable in one color pair (a yardstick)."""

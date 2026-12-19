@@ -85,7 +85,7 @@ function initApp() {
                                         </h2>
                                         <p class="text-slate-400 text-sm mt-1">${I18N.t('app.publishedOn', { date: dateStr })}</p>
                                     </div>
-                                    <a href="${relUrl}" target="_blank" class="mt-4 md:mt-0 text-sm bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg transition text-center border border-slate-600 shadow-sm">${I18N.t('app.viewOnGithub')}</a>
+                                    <a href="${relUrl}" target="_blank" rel="noopener noreferrer" class="mt-4 md:mt-0 text-sm bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg transition text-center border border-slate-600 shadow-sm">${I18N.t('app.viewOnGithub')}</a>
                                 </div>
                                 <div class="text-slate-300 text-sm leading-relaxed font-sans">${bodyHtml}</div>
                                 
