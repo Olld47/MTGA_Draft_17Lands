@@ -115,35 +115,63 @@ def test_rank_and_regret():
 
 
 def test_replay_binds_advisor_api_from_real_modules(app):
-    """The desktop branch does not re-export advisor symbols from card_logic.
+    """Replay binds every advisor symbol from the module that owns it.
 
-    Replay used to call card_logic.identify_top_pairs and the build_variant_*
-    names through that hub, which broke the CI Tools suite as soon as the
-    desktop branch removed the re-exports. Bind them from deck_scorer and
-    deck_builder directly so replay does not depend on that compatibility
-    layer.
+    It used to reach all six through src.card_logic, which the desktop branch
+    stopped re-exporting (import cycles). A presence-only check would let a
+    wrong callable pass CI and quietly produce bad deck results, so assert
+    identity for each one. The four builders are bound lazily in quick_build
+    so old app copies without src.mana_cost can still be replayed; exercise
+    that path too.
     """
-    from src import card_logic
+    from src.advisor.deck_scorer import (
+        calculate_holistic_score,
+        identify_top_pairs,
+    )
 
-    required = {
-        "identify_top_pairs",
+    assert app.card_logic.identify_top_pairs is identify_top_pairs
+    assert app.card_logic.calculate_holistic_score is calculate_holistic_score
+
+    # Trigger the lazy binding, then check each builder against its owner.
+    from src.advisor import deck_builder
+
+    app.quick_build(_SAMPLE_POOL)
+    for name in (
         "build_variant_consistency",
         "build_variant_curve",
         "build_variant_greedy",
         "build_variant_soup",
-        "calculate_holistic_score",
-    }
-    assert required <= set(vars(app.card_logic)), (
-        "replay's advisor facade is missing "
-        f"{sorted(required - set(vars(app.card_logic)))}"
-    )
-    # These are the real functions, not whatever card_logic happens to expose.
-    from src.advisor.deck_scorer import identify_top_pairs
-    from src.advisor.deck_builder import build_variant_consistency
+    ):
+        assert getattr(app.card_logic, name) is getattr(deck_builder, name), name
 
-    assert app.card_logic.identify_top_pairs is identify_top_pairs
-    assert app.card_logic.build_variant_consistency is build_variant_consistency
-    assert getattr(card_logic, "identify_top_pairs", None) is None, (
-        "this guard assumes card_logic does not re-export the advisor API; "
-        "if it does again, replay should still bind from the real modules"
-    )
+
+_SAMPLE_POOL = [
+    {
+        "name": f"Card {i}",
+        "colors": ["W", "U"],
+        "types": ["Creature"],
+        "mana_cost": "{1}{W}",
+        "cmc": 2,
+        "deck_colors": {"All Decks": {"gihwr": 55.0}},
+    }
+    for i in range(15)
+]
+
+
+def test_app_facade_defers_the_builders():
+    """The four variant builders are bound lazily, not in App.__init__.
+
+    deck_builder imports src.mana_cost at module load. Copies of the app from
+    before that module existed are still replayed via --src; deferring the
+    builders to quick_build() keeps those copies replayable without --simulate.
+    Use a fresh App: the module-scoped fixture is shared with tests that call
+    quick_build() and would already have populated the facade.
+    """
+    fresh = replay.App(DATASET)
+    for name in (
+        "build_variant_consistency",
+        "build_variant_curve",
+        "build_variant_greedy",
+        "build_variant_soup",
+    ):
+        assert name not in vars(fresh.card_logic), name
