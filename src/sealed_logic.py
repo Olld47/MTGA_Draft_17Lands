@@ -317,7 +317,15 @@ class SealedSession:
             session.load_pool(raw_pool)
             session.active_variant_name = data.get("active_variant_name", "")
             for k, v_data in data.get("variants", {}).items():
-                session.variants[k] = SealedVariant.from_dict(v_data)
+                variant = SealedVariant.from_dict(v_data)
+                variant.main_deck_counts = {
+                    name: count if name in constants.BASIC_LANDS else min(
+                        count, session._pool_inventory[name]
+                    )
+                    for name, count in variant.main_deck_counts.items()
+                    if name in constants.BASIC_LANDS or name in session._pool_inventory
+                }
+                session.variants[k] = variant
             return session
         except Exception:
             return None
@@ -364,7 +372,12 @@ def generate_sealed_shells(session: SealedSession, metrics, tier_data=None) -> N
     if greedy_deck and splash_color:
         target_colors = primary_pair + [splash_color]
         score, _ = calculate_holistic_score(
-            greedy_deck, target_colors, len(pool), metrics, tier_data
+            greedy_deck,
+            target_colors,
+            len(pool),
+            metrics,
+            tier_data,
+            splash_colors=[splash_color],
         )
         variant = SealedVariant(f"Greedy Splash (+{splash_color}) [{score:.0f}]")
         for c in greedy_deck:

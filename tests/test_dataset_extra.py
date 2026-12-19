@@ -105,3 +105,14 @@ def test_get_data_by_id_scryfall_api_failure(mock_post, mock_load, mock_save):
     # Even when Scryfall fails the resolver terminates without raising, and the
     # ID is not cached as a bogus card under a real name.
     dataset.resolve_data_by_id(["999"])
+
+    # The resolver recorded the placeholder under its raw ID rather than
+    # caching it as a real card name.
+    assert "999" in dataset._fallback_ratings
+    # resolve_data_by_id is the worker-facing blocking call: it hands back the
+    # placeholder so the caller can proceed. It is get_data_by_id (the UI
+    # getter) that withholds an unresolved numeric ID.
+    resolved = dataset.resolve_data_by_id(["999"])
+    assert len(resolved) == 1
+    assert "deck_colors" in resolved[0]
+    mock_save.assert_not_called()

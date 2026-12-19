@@ -1172,6 +1172,13 @@ class ArenaScanner:
             data, _ = self.tier_list.retrieve_data(event_set)
             return data
 
+    @staticmethod
+    def _has_win_rate(value) -> bool:
+        try:
+            return float(value) > 0.0
+        except (TypeError, ValueError):
+            return False
+
     def retrieve_color_win_rate(self, label_type):
         with self.lock:
             deck_colors = {}
@@ -1179,15 +1186,16 @@ class ArenaScanner:
                 ratings = self.set_data.get_color_ratings()
                 for filter_key in constants.DECK_FILTERS:
                     std_key = normalize_color_string(filter_key)
-                    if (
-                        std_key
-                        not in (
-                            constants.FILTER_OPTION_AUTO,
-                            constants.FILTER_OPTION_ALL_DECKS,
-                        )
-                        and std_key not in ratings
+                    if std_key not in (
+                        constants.FILTER_OPTION_AUTO,
+                        constants.FILTER_OPTION_ALL_DECKS,
                     ):
-                        continue
+                        # Pairs the dataset lists at 0.0% have no games behind
+                        # them; offering them only produces a table of "-".
+                        if std_key not in ratings or not self._has_win_rate(
+                            ratings[std_key]
+                        ):
+                            continue
                     deck_colors[filter_key] = format_filter_label(
                         std_key, label_type, ratings
                     )

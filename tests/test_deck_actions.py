@@ -251,7 +251,7 @@ def test_apply_auto_lands_requires_spells(actions):
 
 def test_apply_auto_lands_fills_to_forty(actions):
     with patch(
-        "src.deck_actions.brute_force_mana_base",
+        "src.deck_actions.calculate_dynamic_mana_base",
         return_value=[_basic("Plains") for _ in range(17)],
     ), patch("src.advisor.simulator.simulate_deck", return_value={"win_rate": 50.0}):
         actions.import_deck([_card("White Knight", 23, 2, ["Creature"], ["W"])], [], pool_size=0)
@@ -266,7 +266,7 @@ def test_apply_auto_lands_fills_to_forty(actions):
 def test_apply_auto_lands_replaces_previous_basics(actions):
     """Re-running must not stack a second mana base on top of the first."""
     with patch(
-        "src.deck_actions.brute_force_mana_base",
+        "src.deck_actions.calculate_dynamic_mana_base",
         return_value=[_basic("Plains") for _ in range(17)],
     ), patch("src.advisor.simulator.simulate_deck", return_value={"win_rate": 50.0}):
         actions.import_deck(
@@ -290,7 +290,7 @@ def test_apply_auto_lands_counts_copies_not_rows(actions):
     can be several cards. Counting rows overshot by one land per duplicate
     spell and produced decks larger than 40."""
     with patch(
-        "src.deck_actions.brute_force_mana_base",
+        "src.deck_actions.calculate_dynamic_mana_base",
         return_value=[_basic("Plains") for _ in range(17)],
     ) as mock_bf, patch("src.advisor.simulator.simulate_deck", return_value={"win_rate": 50.0}):
         actions.import_deck(

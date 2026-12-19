@@ -1,165 +1,49 @@
 # Builds & publishes the desktop (PyTauri) bundles as a GitHub **pre-release**
-# for testing the release package on the `pre-release` branch.
+# for testing a release package before the real one is cut.
 #
-# Mirrors publish-release.yml (the real release path) leg-for-leg so a package
-# validated here is built the same way the release artifact is built there:
-# same inline build jobs (continue-on-error stays legal), same artifact names,
-# same body generation (release_notes.txt top chunk + SHA-256 tables + the
-# macOS Gatekeeper note), same softprops/action-gh-release@v3 publish step.
+# The two build legs call build-desktop-{macos,windows}.yml, the same workflows
+# CI validates. They used to be a hand-mirrored copy of publish-release.yml's
+# steps, which drifted onto the retired macos-14 runner and a floating Rust
+# stable — the same defects that broke the real release on 1.0.7.
 #
-# Differences from the real release:
-# - triggers on the `pre-release` branch (push or manual workflow_dispatch)
-# - the release is tagged `v<version>-pre` and created with `prerelease: true`
-#   so it never becomes the "Latest" release and never collides with the
-#   future `v<version>` tag; the app's update check ignores prerelease tags
-# - created as a draft and published after assets upload (GitHub's immutable
-#   releases setting rejects asset uploads to published releases); re-running
-#   (re-push) re-creates the draft when the previous run never published, and
-#   is a no-op once the tag has been published
+# How this differs from publish-release.yml:
+# - triggers on a pre-v<version> tag instead of v<version>. The "pre-" prefix
+#   is outside the release workflow's "v*" pattern, so the two never overlap.
+# - the release is created with prerelease: true and published with
+#   --latest=false, so it never becomes "Latest"; the app's update check
+#   ignores prerelease tags.
+# - created as a draft, assets uploaded, then published (GitHub's immutable
+#   releases setting rejects uploads to a published release). Re-runs against
+#   an already-published tag are a no-op.
 #
-# Known duplication: the inline body-generation python is copied from
-# publish-release.yml. Deliberate for now — the pre-release harness must not
-# touch the critical release path. Converge into a shared script when the
-# pre-release flow proves out.
+# The body-generation python is still copied from publish-release.yml. It is
+# kept separate so this harness cannot touch the critical release path.
 
 name: Build & Publish Pre-Release
 
 on:
+  # A pre-release is cut by pushing a tag with a pre- prefix, e.g.
+  # pre-v1.0.8. It does not start with "v", so publish-release.yml's "v*"
+  # pattern cannot match it — the two workflows are mutually exclusive without
+  # needing a negative glob. The tag itself is the release identity.
   push:
-    branches:
-      - pre-release
+    tags:
+      - "pre-v*"
   workflow_dispatch:
 
 permissions:
   contents: write # Required to create the GitHub Release
 
 jobs:
+  # Call the workflows CI validates, not a mirrored copy of their steps. The
+  # release path made this change already; the pre-release copy had drifted to
+  # the retired macos-14 runner and a floating Rust stable (rustc 1.100 moved
+  # bundle resources away from the .exe).
   build-desktop-macos:
-    runs-on: macos-14
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v7.0.1
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-darwin
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: desktop -> target
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.1
-        with:
-          enable-cache: true
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7.0.0
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: desktop
-        run: npm ci
-
-      # Downloads python-build-standalone into desktop/src-tauri/pyembed.
-      # Kept in the script so local and CI builds cannot drift.
-      - name: Download python-build-standalone
-        run: desktop/scripts/macos/download-py.sh aarch64-apple-darwin
-
-      # Installs mtga-bridge and the repo-root src package into the embedded
-      # interpreter, then runs `tauri build` with the bundle overlay config.
-      - name: Build and bundle
-        run: desktop/scripts/macos/build.sh
-
-      - name: Upload bundle
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: mtga-draft-desktop-macos-aarch64
-          path: |
-            desktop/target/bundle-release/bundle/dmg/*.dmg
-            desktop/target/bundle-release/bundle/macos/*.app
-          if-no-files-found: error
+    uses: ./.github/workflows/build-desktop-macos.yml
 
   build-desktop-windows:
-    runs-on: windows-2022
-    continue-on-error: true
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7.0.1
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: desktop -> target
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.1
-        with:
-          enable-cache: true
-
-      - name: Install Node.js
-        uses: actions/setup-node@v7.0.0
-        with:
-          node-version: lts/*
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-
-      - name: Install frontend dependencies
-        working-directory: desktop
-        run: npm ci
-
-      # Downloads python-build-standalone into desktop/src-tauri/pyembed.
-      # Kept in the script so local and CI builds cannot drift.
-      - name: Download python-build-standalone
-        shell: pwsh
-        run: .\desktop\scripts\windows\download-py.ps1 x86_64-pc-windows-msvc
-
-      # Installs mtga-bridge and the repo-root src package into the embedded
-      # interpreter, then runs `tauri build` with the bundle overlay config.
-      - name: Build and bundle
-        shell: pwsh
-        run: .\desktop\scripts\windows\build.ps1
-
-      # The .exe is not launched — it opens a window and would hang the runner.
-      # Instead assert the contract that a bundle can silently violate: the
-      # embedded interpreter must land in the same directory as the .exe, since
-      # that is where the loader looks for python3*.dll.
-      - name: Verify the embedded interpreter is bundled
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $exe = Get-ChildItem -Recurse -Filter "mtga-draft-desktop.exe" `
-            -Path desktop\target\bundle-release | Select-Object -First 1
-          if (-not $exe) { throw "no mtga-draft-desktop.exe produced" }
-          Write-Host "found $($exe.FullName)"
-
-          $pydll = Get-ChildItem -Path $exe.DirectoryName -Filter "python3*.dll"
-          if (-not $pydll) {
-            Get-ChildItem $exe.DirectoryName | Format-Table Name
-            throw "no python3*.dll beside the exe — the interpreter is missing"
-          }
-          Write-Host "embedded interpreter: $($pydll.Name)"
-
-      - name: Upload bundle
-        uses: actions/upload-artifact@v7.0.1
-        with:
-          name: mtga-draft-desktop-windows-x86_64
-          path: |
-            desktop/target/bundle-release/bundle/msi/*.msi
-            desktop/target/bundle-release/bundle/nsis/*.exe
-          if-no-files-found: error
+    uses: ./.github/workflows/build-desktop-windows.yml
 
   publish:
     needs: [build-desktop-macos, build-desktop-windows]
@@ -180,13 +64,37 @@ jobs:
         id: prep_release
         run: |
           python -c "
-          import hashlib, json, os, re
+          import hashlib, json, os, re, sys
 
           with open('desktop/src-tauri/tauri.conf.json', encoding='utf-8') as f:
               version = json.load(f)['version']
-          # Pre-release tag: v<version>-pre, never collides with the real
-          # v<version> release tag and never becomes "Latest".
-          tag_name = f'v{version}-pre'
+
+          # Pre-release tags are pre-v<version>. They are the release identity;
+          # deriving the tag from the file instead would publish a tag nobody
+          # pushed. The prefix also keeps them out of publish-release.yml's
+          # release tag pattern. workflow_dispatch has no tag, so it falls back to the
+          # file for a manual re-run.
+          ref = os.environ.get('GITHUB_REF', '')
+          ref_name = os.environ.get('GITHUB_REF_NAME', '')
+          is_tag = ref.startswith('refs/tags/')
+          expected = f'pre-v{version}'
+          tag_name = ref_name if is_tag else expected
+
+          if is_tag:
+              if not ref_name.startswith('pre-v'):
+                  sys.exit(
+                      f'tag {ref_name} is not a pre-release tag (expected {expected})'
+                  )
+              if ref_name != expected:
+                  sys.exit(
+                      f'tag {ref_name} does not match tauri.conf.json version '
+                      f'{version} (expected {expected}); bump the version or retag'
+                  )
+          # Keep this free of nested double quotes: the whole program sits
+          # inside a shell double-quoted string, so an unpaired quote there
+          # would close it early.
+          origin = ref or 'workflow_dispatch'
+          print(f'publishing {tag_name} from {origin}')
 
           with open(os.environ.get('GITHUB_OUTPUT', ''), 'a') as f:
               f.write(f'tag_name={tag_name}\n')

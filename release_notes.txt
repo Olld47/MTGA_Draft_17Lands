@@ -1,61 +1,115 @@
-===================== RELEASE NOTES 1.0.7 =====================
+===================== RELEASE NOTES 1.0.8 =====================
 ### Highlights
 
-#### 修复数据集长期不再更新：赛程改由 MTGpile 自动获取
+#### 合并上游 4.24–4.35：评分规则按实证数据重构
 
-本版修复了一个会让数据集静默停更的故障。ETL 原本依赖手工维护的 `server/calendar.json` 决定抓取哪些系列；当其中最后一条赛事结束日期过期后，流水线每天都会因"今天没有活跃赛事"而提前退出，却仍汇报 `SUCCESS`，导致发布出的 `manifest.json` 永久冻结在旧的 `active_sets`。客户端随后按 17Lands 当前活跃格式去匹配这份清单，两边集合没有任何交集，于是下载 0 个文件——同时还写入了"今日已同步"标记，使当天不再重试。
+本次合并同步上游 289 个提交，核心是把顾问引擎与套牌评分里那些"凭直觉"的启发式规则，换成在真实对局数据上验证过的模型。上游用约 91.5 万场 Premier Draft、20 个系列的数据重新拟合，逐条检验每条规则的边际贡献，移除无法被数据支持的条目。
 
-本版把赛程来源换成 MTGpile 公布的 MTG Arena 赛事表：每次运行实时抓取，用 Scryfall 与 17Lands 目录解析出系列代码，再发布为流水线输出。`as_of` 缺失、过期超过 7 天或指向未来、以及整份赛事表无法解析出任何受限赛制时，流水线直接失败而非静默空跑；确实无活跃赛事时则写入空的 `active_sets`，清除昨日的活跃集但保留历史仓库。
+**抓牌建议（Advisor）**
+- Pack 1 不再对异色或异色多色牌施加惩罚；对色权重与在途奖励仍然生效，Pack 2/3 的可施放与溅色规则不变。
+- 移除 Curve Too Heavy（曲线过重，4 张以上高费后 0.7x）与 Removal Saturated（解牌饱和，6 张后 0.8x）两条惩罚。
+- 移除 Premium Fixing（优质调色 1.15x）与 Enables Bomb Splash（为炸弹开路 1.3x）两条奖励。
+- 对色胜率不再按对局数向总胜率收缩：1000 场以下也全量计入，仅要求正对色率至少 10 个样本，否则回退总胜率。
+- 移除无法触发的 Synergy 规则，并清理未使用的引擎常量。
+- 在途奖励恒为 1.1x，不再在 Pack 3 池子较短时升到 1.3x。
 
-客户端侧同步调整：不再自行推断"哪些系列是活跃的"，只按 manifest 的 `active_sets` 下载；仓库中的历史系列保留但不自动下载。每个下载现在都要通过 SHA-256 校验、压缩/解压体积上限、结构校验和路径限制，失败时保留旧文件。
+**套牌评分（Deck Score）**
+- 候选套牌改用卡牌**整体胜率**评分（缺失时回退），不再重复奖励色对强度。
+- 溅色按法术力符号数独立计价，与"完整第三色"区分：两色及以下为基线；在一或两个主色上溅色为 1.5 分 + 每份溅色牌 0.4 分；三主色 3.3 分；三主色带溅色或四色以上 5.0 分。
+- 移除 Domain/Soup 加成（+3.2），两色及以下改为 +3.1。
+- 模拟出的卡色/卡地/泛滥率不再从建议套牌分数中扣减（仍会显示）。
+- 建议不再生成 Tempo 变体（该变体在 170 万真实卡池中仅 0.4% 排第一，且接近它的牌组表现并不更好）。
+- Safe Core 仍可在领先者 6 分以内升至第一，但差距更大时不再被提升到第二位。
 
-<details>
-<summary><b>English</b></summary>
+**套牌构建与优化（Deck Builder）**
+- Auto-Optimize 改为"Power Up"单次换牌：仅当替补席上有可施放、且 games-in-hand 胜率严格更高的牌时，替换主牌中评分最低的咒语；不再做模拟搜索。
+- Auto Lands 直接用基于法术力符号的分配规则填充地牌位，不再模拟地牌排列组合；被挤出的非基本地副本会移入替补席而非丢弃。
+- 溅色套牌用"法术力符号最多的两个颜色"选择评分表；缺该色对评分时回退 All Decks。
+- 混合法术力费用只需能支付其中一色，不再要求两色齐备；通用与 Phyrexian 备选不额外强制一色。顾问、溅色检查与套牌标签共用同一套支付规则。
+- 模拟器现在计入 40 张以上套牌的全部卡牌（此前静默只取前 40 张）。
 
-#### Datasets stopped updating silently: the schedule now comes from MTGpile
+#### 数据集与赛程
 
-This release fixes a failure that let datasets silently stop refreshing. The ETL pipeline decided which sets to fetch from a hand-maintained `server/calendar.json`. Once the last event in that file expired, the pipeline exited early every day ("no active events today") while still reporting `SUCCESS`, so the published `manifest.json` stayed frozen at its old `active_sets`. The client then filtered for the formats 17Lands reports as live, the two sets had no keys in common, and it downloaded nothing — after stamping the once-per-day date, so it would not retry that day.
+- 赛程来源改为 [MTGpile 的 Arena 赛事表](https://mtgpile.com/api/v1/events/arena/all.json)，每次运行实时抓取并按 Wizards 公布的赛程解析出活跃系列与赛制。
+- 数据集管理器的 SET 选择器改为可搜索下拉框：输入部分名称后选择结果或按回车提交唯一匹配，活跃系列置顶，未知或有歧义时回到上一个有效选择。
+- 新增 **Delete Dataset** / **Clear Inactive Datasets** / **Restore Deleted Datasets**：删除或清理的数据集不会在下次自动同步时被重新拉回，需要时可恢复。
+- 17Lands 请求全部迁移到 `www.17lands.com`（`api.17lands.com` 已于 2026-11-07 下线，全路径 404）。
 
-The schedule now comes from MTGpile's published MTG Arena event feed: fetched on every run, resolved to set codes against the Scryfall and 17Lands catalogs, and published as a pipeline output. A missing, stale (over 7 days) or future-dated `as_of`, or a feed with no resolvable Limited events, fails the run rather than idling silently; a genuinely empty schedule publishes an empty `active_sets`, clearing yesterday's live sets while preserving the historical warehouse.
+#### 修复
 
-The client no longer infers liveness: it downloads only what `manifest.active_sets` names, keeping historical sets in the warehouse without auto-downloading them. Every download must now pass SHA-256 verification, compressed and decompressed size caps, structural validation and a path confinement check, and a rejected file leaves the previous copy serving.
+- Auto Lands 被裁掉的非基本地副本移入替补席（与已有副本合并），不再从池中消失。
+- 40 张以上套牌的模拟不再静默截断到前 40 张。
+- AdvisorReplay 按 17Lands 的方式以整百分点分组历史玩家胜率，修正技能档位边界的分组错误。
+- AdvisorReplay 按抓牌顺序重建卡池，使顾问的近期加权与实战一致。
 
-</details>
+#### 开发与工具
 
----
+- 新增 `Tools/AdvisorReplay` 与 `Tools/DeckScoreFit`：离线复现、拟合与验证评分规则的工具链，附回归测试与专用 workflow。
+- 新增 `data.17landscapes.com` 公共转储下载支持，用于离线复现。
+- 数据集 manifest 与下载地址、桌面版本更新检查迁移到新仓库（Olld47）。
+- 发布流程改为**推送 `v*` tag 触发**，并在 tag 与 `tauri.conf.json` 版本不一致时失败。
+- CI 收敛：`ci.yml` 统一承载 Python 矩阵测试（3 平台 × 3.12/3.13/3.14），取代原来的 `python-{macos,windows}.yml`。
+- 修复 macOS 构建：`macos-14` runner 已于 2026-11-02 退役，改用 `macos-26`；Rust 固定到 1.98.0，避免 rustc 1.100 改变 bundle 资源落点导致内嵌解释器不可达。
+- 桌面端版本号提升至 1.0.8。
 
-以下是详细内容：
+### 说明 | Notes
 
-**v1.0.7 (2026-11-19)**
+- 本分支使用 Tauri 桌面端（`desktop/`），旧 tkinter 界面（`src/ui/`）已在 1.0 系列移除；本次合并**不恢复** tkinter 相关代码与 PyInstaller 打包链。
+- 上游的版本序列为 4.x，本仓库桌面版为 1.x；两者是独立序列，本文件保留双方完整历史以供追溯。
 
-### 修复 | Fix
+### English
 
-- ETL 赛程改为抓取 MTGpile 赛事表（`server/events.py`），删除手工维护的 `server/calendar.json`，改为流水线输出并发布到 Pages
-- 赛程新鲜度守卫：`as_of` 缺失/过期超过 7 天/指向未来、或解析不出任何受限赛事时直接失败，不再静默空跑后汇报成功
-- 无活跃赛事时写入空 `active_sets` 并保存 manifest，清除昨日活跃集但保留历史仓库
-- 17Lands filters 目录改从 `www.17lands.com` 获取（原 `api.17lands.com` 地址）
-- 客户端同步不再按 17Lands live 格式过滤，改按 manifest 的 `active_sets` 限定；此前两套编码体系（FRA/TRK 对比 HOB）没有交集，导致恒为 0 下载
-- 下载硬化：SHA-256 校验、32 MiB 压缩 / 256 MiB 解压上限、载荷结构校验、目标路径限制在 `Sets/` 内、原子写；单个数据集失败不阻断其余下载
-- 删除数据集时写入 `card_data.excluded_datasets`，自动同步不再把已删除的文件重新下载回来；删除失败时回滚排除记录
+#### Merge of upstream 4.24–4.35: scoring rules rebuilt on measured data
 
-### 改进 | Improved
+This merge brings in 289 upstream commits. The core change replaces advisor and deck-score heuristics with models fitted on real games — about 915,000 Premier Draft decks across twenty sets — dropping every rule the data could not support.
 
-- 数据集页新增"删除非活跃数据集"与"恢复已删除的数据集"，并显示已排除数量（桥接新增 `clear_inactive_datasets` / `restore_deleted_datasets` 两个命令）
-- Alchemy 系列按发布年份前缀双向匹配：`Y26FRA` 与 `FRA` 视为同一系列，修复该系列选不到本地数据集、卡包显示为空的问题
-- 扫描器按名称长度优先解析赛制：`PickTwoTradDraft` 不再被误判为 `TradDraft`，`TradSealed` 不再被误判为 `Sealed`
-- 特殊赛事规则按关键词数量排序，具体规则优先于通用规则（Qualifier + Draft 不再落入 Sealed）
-- Pick-Two 进度按"已移除卡牌数"推进：第 5 抽等同于普通第 9 抽；非 8 人 / 非单抽时不显示车轮概率，避免误导性百分比
-- 无 draft ID 的重置检测改为水位比较，取代"P1P1 即清空"的启发式：重放已记录的卡包不再误清空，整包内容必须吻合才判定为历史
-- 牌组评分改用总体胜率并引入特性权重表，移除 domain / 曲线 / 闪避 / 部族调整（实证拟合后归零）
-- 未知卡牌 ID 改为后台异步解析：读取路径不再阻塞于本地 SQLite 与 Scryfall 请求，失败按 5s→300s 指数退避重试，数据集切换时丢弃过期结果
-- 17Lands 直连响应校验：异常载荷视为错误而非"无数据"，损坏缓存重新拉取，缓存写入失败不再丢弃本次下载
+**Pick advice (Advisor)**
+- Pack 1 no longer penalizes off-color or off-color gold cards; pair weighting and the on-lane bonus still apply, and Pack 2/3 castability and splash rules are unchanged.
+- Removed Curve Too Heavy (0.7x for expensive cards after four heavy drops) and Removal Saturated (0.8x after six removal spells).
+- Removed the Premium Fixing (1.15x) and Enables Bomb Splash (1.3x) bonuses.
+- Pair win rates count in full instead of being shrunk toward the overall rate below 1,000 games; a positive pair rate still needs at least 10 samples, otherwise the overall rate is used.
+- Removed the Synergy rule, which could not fire, and dropped unused engine constants.
+- The on-lane bonus is now always 1.1x instead of rising to 1.3x for a short Pack 3 pool.
 
-### 测试 | Verification
+**Deck score**
+- Candidate builds are scored from spells' overall win rates, with a fallback when overall data is missing, rather than rewarding a color pair's strength again.
+- Splashes are priced by their spells, apart from a full third color: up to two colors is the baseline; a splash on one or two main colors costs 1.5 plus 0.4 per splash spell copy; three main colors costs 3.3; three main colors with a splash, or four or more, costs 5.0.
+- Removed the Domain/Soup bonus (+3.2); two colors or fewer now gets +3.1.
+- Simulated color screw, mana screw and flood rates no longer subtract from a suggested build's score (the rates are still displayed).
+- Suggestions no longer generate the Tempo variant, which came first in only 0.4% of 1.7 million real pools and did no better than its card quality.
+- The best Safe Core can still move to first place within six score points of the leader, but is no longer promoted to second place when farther behind.
 
-- 新增赛程解析、下载硬化、异步解析、赛制识别、Pick-Two 进度与数据集管理的回归测试
-- 每个行为修复均经突变验证：撤销修复后对应用例转红
-- 全套 1894 项 Python 测试与 130 项前端测试通过，`tsc --noEmit` 无错误
+**Deck building and optimization**
+- Auto-Optimize makes one Power Up swap: it replaces the lowest-rated main-deck spell only when an eligible sideboard spell has a strictly higher games-in-hand win rate, with no simulation search.
+- Auto Lands fills land slots directly with the pip-based allocation rule instead of simulating land permutations; trimmed nonbasic copies move to the sideboard instead of being dropped.
+- Splash decks select the ratings table using the two colors with the most mana symbols, falling back to All Decks when the pair rating is missing.
+- Hybrid costs use a color the deck can pay rather than requiring both halves; generic and Phyrexian alternatives do not force an extra color. The advisor, splash checks and deck labels share these payment rules.
+- Mana simulations now include every card of a deck over 40 cards, which previously used only the first 40 silently.
 
+**Datasets and schedule**
+- The active-set schedule now comes from [MTGpile's Arena event feed](https://mtgpile.com/api/v1/events/arena/all.json), fetched live each run and resolved against Wizards' published schedule.
+- The Datasets SET picker is searchable: type part of a name and select a result or press Enter for a unique match; active sets stay first and unknown or ambiguous input reverts to the last valid selection.
+- Added **Delete Dataset** / **Clear Inactive Datasets** / **Restore Deleted Datasets**, so removed datasets are not silently restored by the next automatic sync.
+- All 17Lands requests moved to `www.17lands.com`; `api.17lands.com` went dark on 2026-11-07 and returns 404 on every path.
+
+**Fixes**
+- Auto Lands moves the nonbasic land copies it trims to the sideboard, merging with copies already there, instead of dropping them from the pool.
+- Mana simulations include every card in decks larger than 40 cards instead of silently using only the first 40.
+- AdvisorReplay groups historical player win rates in whole percentage points, fixing values at skill-bucket boundaries.
+- AdvisorReplay reconstructs pools in pick order so the advisor's recency weighting matches live drafting.
+
+**Development**
+- Added `Tools/AdvisorReplay` and `Tools/DeckScoreFit`: offline replay, fitting and validation tooling with regression tests and dedicated workflows.
+- Added support for downloading public 17Lands dumps from `data.17landscapes.com`.
+- Dataset manifest, download URLs and the desktop update check moved to the new Olld47 repository.
+- Releases are now cut by pushing a `v*` tag, and the run fails when the tag disagrees with `tauri.conf.json`.
+- CI consolidated: `ci.yml` runs the Python matrix (3 platforms × 3.12/3.13/3.14), replacing `python-{macos,windows}.yml`.
+- Fixed the macOS build: the `macos-14` runner was retired on 2026-11-02 (now `macos-26`), and Rust is pinned to 1.98.0 because rustc 1.100 changed where bundle resources land, leaving the embedded interpreter unreachable.
+- Desktop version bumped to 1.0.8.
+
+**Notes**
+- This branch ships the Tauri desktop app (`desktop/`). The tkinter UI (`src/ui/`) was removed in the 1.0 series; this merge does not restore tkinter code or the PyInstaller packaging chain.
+- Upstream versions are 4.x and this repo's desktop series is 1.x — independent sequences. Both histories are kept here for traceability.
 
 ===================== RELEASE NOTES 1.0.5 =====================
 ### Highlights
@@ -355,3 +409,810 @@ All 12 architecture-review items resolved: explicit scanner state machine and pe
 - 进程级可变状态收敛：state_file / session_dir 构造注入，测试不再触碰 repo Temp/（architecture-review 08）
 - 常量与命令拆分：src/constants 域包 + mtga_bridge/commands 包（architecture-review 07）；桌面版本单源 bump_desktop_version.py（03）；内部线程协议 typed + 游标去字符串反射（04）
 - 全套 Python 测试 1924 passing，前端 vitest / tsc 干净
+
+===================== RELEASE NOTES 4.35 =====================
+* JamesYouL2: [Deck Builder] Auto-Optimize Deck makes one Power Up swap when an eligible sideboard spell has a higher games-in-hand win rate than a main-deck spell. The resulting 40-card deck is simulated over 10,000 games (#291).
+* unrealities: [Deck Builder] Splash decks select the ratings table using the two colors with the most mana symbols across all spell copies. A missing pair rating falls back to All Decks, and a swap requires known ratings for both cards.
+* JamesYouL2: [Development] AdvisorReplay reports rank regret and missed-top rate alongside score-based regret (#290). Comparisons use picks scored by both advisors, and the report marks slopes with insufficient variation as unavailable.
+* JamesYouL2: [Development] Added a deck-value helper that measures the change in a pool's best quick-build score from picking one card (#292). It counts stacked copies and uses supplied tier grades when win-rate data is missing. Live pick recommendations continue to use the existing score.
+
+===================== RELEASE NOTES 4.34 =====================
+* JamesYouL2: [Deck Builder] Draft suggestions and Sealed Studio now price a splash separately from a full third color. Decks with up to two colors start at the baseline. A splash on one or two main colors costs 1.5 points plus 0.4 per splash spell copy, three main colors cost 3.3 points, and three main colors with a splash or four or more main colors cost 5.0 points. Estimated draft records use the refitted score (#286).
+* JamesYouL2: [Development] AdvisorReplay can rebuild 17Lands ratings with and without the sampled drafts' games, using copy-based counts to measure how much including those games changes the replay (#284).
+* JamesYouL2: [Development] AdvisorReplay can simulate complete drafts, letting each advisor pick its own cards and updating returning packs for those picks. A single base scorer grades both suggested decks from their cards and pool sizes, yielding estimated game win rates (#285).
+* JamesYouL2: [Bug] AdvisorReplay now groups historical player win rates in whole percentage points so values at skill bucket boundaries land in the intended groups (#287).
+* JamesYouL2: [Development] Replay and deck-fitting tools download public 17Lands dumps from data.17landscapes.com (#283).
+* unrealities: [Development] The release workflow can validate and build on a self-hosted macOS ARM64 runner when GitHub-hosted capacity is unavailable. Local jobs use isolated environments and the runner's preinstalled Python versions (#282).
+
+===================== RELEASE NOTES 4.33 =====================
+* JamesYouL2: [Advisor] Pack 1 no longer penalizes off-color or off-color gold cards, including its late picks. Pair weighting and the on-lane bonus still apply; Pack 2 and Pack 3 castability and splash rules remain (#274).
+* JamesYouL2: [Advisor] Removed Curve Too Heavy (0.7x for expensive cards after four heavy drops) and Removal Saturated (0.8x after six removal spells). The creature, removal, fixing and early-play need bonuses remain. The on-lane bonus is now always 1.1x instead of rising to 1.3x for a short Pack 3 pool (#265, #266, #273).
+* JamesYouL2: [Deck Builder] Candidate builds are scored from spells' overall win rates, with a fallback when overall data is missing, rather than rewarding a color pair's strength again. Refit the weights and estimated records on about 915,000 Premier Draft decks across twenty sets: two colors or fewer gets +3.1; the +3.2 Supported Domain/Soup bonus is removed. Missing-fixing and incomplete-deck penalties remain (#264, #267).
+* JamesYouL2: [Deck Builder] Simulated color screw, mana screw and flood rates no longer subtract from a suggested build's score; the rates are still displayed. Suggestions no longer generate the Tempo variant. The best Safe Core can still move to first place within six score points of the leader, but is no longer promoted to second place when farther behind (#263, #269, #275).
+* JamesYouL2: [Performance] Auto Lands now fills basic-land slots directly with the mana allocation rule instead of simulating land permutations. Auto-Optimize Deck remains available for simulation-based candidate swaps (#270).
+* JamesYouL2: [Bug] Auto Lands moves trimmed nonbasic land copies to the sideboard, merging with copies already there, instead of dropping them from the pool (#276).
+* JamesYouL2: [Bug] Mana simulations include every card in decks larger than 40 cards instead of silently using only the first 40. Decks under 40 cards still cannot be simulated (#277).
+* JamesYouL2: [Development] AdvisorReplay reconstructs pools in pick order so the advisor's recency weighting matches live drafting. Added a manually dispatched Lane accuracy workflow and reports, plus a joint replay of the removed rules. Historical lane-sensitive replay results used card-column order and remain approximate; these observational comparisons do not establish a benefit from changing users' picks (#268, #271, #272).
+* JamesYouL2: [Development] Removed unused deck-panel code and refreshed deck-builder documentation. Updated the release documentation for current scoring, suggestions, Auto Lands and optimizer behavior (#278, #279).
+
+===================== RELEASE NOTES 4.32 =====================
+* Muhtasim-Munif-Fahim: [UX/UI] The Datasets SET picker is now searchable and scrolls through long set lists. Type part of a name and select a result or press Enter for a unique match; active sets stay first, and unknown or ambiguous entries revert to the last valid set (#261, #260).
+* unrealities: [Bug] Moving focus into the set picker's popup keeps the filtered options intact, preventing a displayed result from selecting a different set. Manual downloads explicitly commit the typed selection before reading its set and event.
+* JamesYouL2: [Advisor] Removed the optional Premium Fixing (1.15x) and Enables Bomb Splash (1.3x) bonuses. Critical: Needs Fixing and the separate castability/splash rules remain (#257, #258).
+* JamesYouL2: [Advisor] Pair win rates count in full instead of being shrunk toward the overall rate below 1,000 games. A positive pair rate still needs at least 10 samples; otherwise the overall rate is used. Whole-format replay evidence does not cover the sparse first days of a new set (#259).
+* JamesYouL2: [Development] Removed unused advisor constants, stale trick-penalty documentation, and the artifact/graveyard/counters synergy rules and ETL queries absent from the checked datasets. Custom datasets carrying those synergy tags no longer receive their bonuses (#255, #256).
+* JamesYouL2: [Development] Expanded the registered-deck experiment from three to six pick rules, adding creature, removal and early-play shortfalls. The reported associations do not establish the current multipliers or a benefit from changing user picks (#252).
+* JamesYouL2: [Development] Added draft-grouped, held-out card-rating comparisons with leakage checks and draft-level uncertainty, plus a pair-parts experiment separating color-pair strength from card fit. Results concern deck prediction, not direct replacement pick weights (#253, #254).
+* unrealities: [Development] Preserved the research tools' pre-4.32 shrunk baseline for report reproduction and aligned their advisor parity test with the live no-shrinkage variant. Updated the README, scoring specification and tool documentation for 4.32.
+
+===================== RELEASE NOTES 4.31 =====================
+* unrealities: [Bug] The daily dataset ETL reads 17Lands' format catalog from www.17lands.com. The api.17lands.com host stopped answering on 2026-11-07, which halted the scheduled run before it fetched anything; the published datasets were untouched (#249).
+* unrealities: [Development] The ETL's API cache is keyed by the run's date, as the workflow intended. The key referenced a step that did not exist, so one cache was restored indefinitely and never saved again.
+* JamesYouL2: [Development] DeckScoreFit gains shared fitting helpers with set-clustered standard errors, a reader for the sampled decks' games and cross-fitted card win rates, and support for 17Lands dumps that write deck counts as floats (#246).
+* JamesYouL2: [Development] A pre-registered experiment tests three of the advisor's pick rules (Removal Saturated, Curve Too Heavy, Critical: Needs Fixing) on 914,784 registered 17Lands decks from 20 sets. None is established, and every measured effect is several times smaller than the rule's multiplier. The advisor itself is unchanged; see experiments/2026-11-03-rule-targets (#247).
+* unrealities: [Development] DeckScoreFit cleanup from that review: the fixing-hunger test counts off-color playables as the engine does (castability on up to three main colors, rated above the format's mean less one SD), the two workflows share one features job and set list, and the experiment was rerun with no change of verdict (#248).
+* unrealities: [Development] The ETL specification counts the 32 color archetypes and the 6-second 17Lands throttle, the self-update spec shows the real release tag format, and the README lists Pick-Two, Contender and Arena Direct events and the DeckScoreFit tooling. Theme setup reads ttkbootstrap's `mode` instead of the deprecated `type`.
+
+===================== RELEASE NOTES 4.30 =====================
+* JamesYouL2: [Bug] Resolved card IDs now cache metadata without win rates. Alternate printings use the active dataset's ratings by name, so switching sets, event formats, user groups or time periods no longer carries old statistics into the new dataset. Cards without matching ratings remain visible but unrated (#242).
+* JamesYouL2: [Bug] Pick-Two Traditional/Quick Draft and Traditional Sealed are recognized before their shorter event names, and specific special-event rules take precedence over generic ones. Dataset selection now follows the correct format. Pick-Two's first-pack off-color pressure advances with cards removed, matching its archetype weighting (#242).
+* JamesYouL2: [Advisor] Wheel percentages are hidden for Pick-Two and pods other than eight players because the current model assumes eight-player, one-card picks. Returned-pack tracking remains available (#242).
+* JamesYouL2: [Bug] The advisor, deck builder, Auto-Lands and deck labels now share hybrid mana payment rules. A {G/U} spell can use either color without being treated as requiring both; {2/U} and {U/P} do not force blue into a deck. Hybrid-only color choices are independent of card order, and splashes require fixing for every off-color symbol. The Monte Carlo simulator is unchanged (#243).
+* unrealities: [Development] Recap layout tests wait briefly for newly selected tabs to become visible on macOS before checking their stat boxes, avoiding timing-related failures (#241).
+
+===================== RELEASE NOTES 4.29 =====================
+* unrealities: [Bug] The post-draft recap no longer crops its content on high-DPI Windows displays. The mana curve, card-type chart and signal meter size themselves from their label fonts so labels stay inside the chart and clear of each other, and each recap tab now scrolls when the pane is too short to show it all (#238).
+* unrealities: [Bug] The pool-balance donut stays inside narrow panels: it shrinks to the room the legend leaves, and is hidden if it can't fit.
+* unrealities: [Development] The test suite no longer hangs on Windows when a previous test's window is still open, and a per-test watchdog (PYTEST_HANG_TIMEOUT, default 60 s) names any test that does hang. The display-scaling chart test is skipped on macOS, where Tk ignores tk scaling for fonts.
+
+===================== RELEASE NOTES 4.28 =====================
+* JamesYouL2: [Feature] Preferences has a new Show Draft Advisor setting (on by default). Turning it off hides the Advisor panel and the Mini Mode Advisor tab and skips the advisor's work on each pick; the Value column and the ⭐ pack markers go blank with it (#224).
+* JamesYouL2: [Advisor] A card's win rate in your color pair is now counted once. The separate Archetype Glue and Synergy bonuses are gone, and the pair's weight in the base score is three times larger, rising from 0.65 at a pack's first pick to 1.3 by its 15th. Every card now gets the same weight, including cards that do worse in your pair, and a card's reasons say so when the pair moves its score by 5 points or more (e.g. "Better in UB (+6.2)"). Pick-Two drafts weigh pick N like pick 2N − 1. In replays of 30,000 17Lands drafts this matched drafters' picks slightly more often (#234).
+* JamesYouL2: [Advisor] Removed five parts of the pick score that didn't change the advisor's picks when replayed against 15,000 17Lands drafts: value over replacement, the late-signal bonus, the wheel multiplier, the signal tie-breaker and the pack 3 deck-improvement bonus. The Wheel column and Open Lanes panel are unchanged. Pack 3 picks are also faster to evaluate (about 110 ms to under 1 ms) (#226).
+* JamesYouL2: [Deck Builder] The deck score's weights are now fit to about 480,000 17Lands Premier Draft decks. Two colors or fewer is worth +3.5, a supported domain deck +3.2, and each missing fixing card in a 3+ color deck −2.5. The curve, evasion and tribal adjustments are gone; they predicted nothing once card quality was counted. The estimate in each build's label is now the expected number of wins (e.g. "Est: 3.5 wins"), and Traditional Draft's estimate counts three matches (#230).
+* fr3iheit: [Bug] The mana simulation now treats mana filters such as Prophetic Prism and Chromatic Star as color fixing, not ramp: they help cast a splash but don't add mana. Signets, Sol Ring, mana dorks and Treasure makers stay ramp (#233).
+* fr3iheit: [Reliability] Deck simulations use a fixed random seed and a canonical card order, so the same deck always gets the same results and suggested builds are compared on equal terms (#233).
+* JamesYouL2: [Development] Removed the [+] pack marker, which could never appear, and four advisor result fields nothing read (#235).
+* JamesYouL2: [Development] Removed leftovers from the old hotkey listener: the pynput dependency, the unused hotkey_enabled setting, and an unused update downloader that also created a Downloads folder on every launch. Old config files still load (#225).
+* JamesYouL2: [Development] Added Tools/AdvisorReplay, which replays 17Lands drafts through a pull request's advisor and its base's and reports the difference, and Tools/DeckScoreFit, which fits the deck score's weights to game results. Both run as optional GitHub workflows, and CI runs their tests (#229, #231).
+* unrealities: [Development] The release's JavaScript audit now fails only on advisories in runtime dependencies. The tier scraper has none; jest and jsdom are test tooling, and their new moderate glob, minimatch and deepmerge advisories, which have no fix short of jest 25, blocked every release run since 4.27. Dev advisories are still reported.
+
+===================== RELEASE NOTES 4.27 =====================
+* JamesYouL2: [Bug] The Wheel column no longer shows a chance for cards in packs with fewer than 9 cards, which can't come back. In 13- and 14-card sets this affected picks 6–8, which could show up to about 38% (#221).
+* JamesYouL2: [Security] Export to Sealeddeck.tech now opens the returned link only if it is an https sealeddeck.tech address. Anything else falls back to copying the deck to the clipboard (#220).
+* unrealities: [Development] Updated numba to 0.68.1, SeleniumBase to 4.56.4, platformdirs to 4.14.0, and jest to 30.5.2. Release CI now fails only on moderate or higher JavaScript advisories, because jest's deepmerge dependency has an unpatched low advisory that blocked the 4.26 release. 4.26 was never published, so its fixes ship in this release.
+* unrealities: [Development] bump_version.py no longer overwrites OLD_APPLICATION_VERSION when bumping APPLICATION_VERSION.
+
+===================== RELEASE NOTES 4.26 =====================
+* JamesYouL2: [Bug] Quick Draft picks are no longer counted twice after the tool restores your pool from the draft status (when pick lines were missing from the log). Previously the duplicate stayed in the pool for the rest of the draft (#217).
+* JamesYouL2: [Bug] Pick-Two drafts that MTGA logs under a standard event name now keep the first pack when the tool switches to Pick-Two, so the P1P5 wheel shows missing cards again (#218).
+* JamesYouL2: [Development] Added a regression test that keeps the card tables from resizing when their scrollbar appears or disappears (#172).
+
+===================== RELEASE NOTES 4.25 =====================
+* fr3iheit: [Bug] Quick Draft events with names such as Y26_FRA_Bot_Draft_20261017 are now recognized as bot drafts. Live packs and picks populate correctly instead of waiting for human-draft messages that never arrive (#214).
+* fr3iheit: [Bug] Fixed a macOS crash during Suggest Deck caused by background workers calling Tk. Progress, completion, and errors now reach the UI through a queue processed on the main thread; stale updates from an earlier build are ignored (#215).
+* unrealities: [Reliability] Daily dataset ETL now runs at 10:23 and 16:41 UTC, avoiding the congested top-of-hour slot and providing a second same-day opportunity to refresh datasets (#213).
+* unrealities: [Development] Updated compatible Python runtime, test, and packaging dependencies and refreshed both dependency lockfiles. Upgraded Pillow to 13 and ttkbootstrap to 2 to address known Pillow vulnerabilities, enabling the toolkit's compatibility API for existing widgets. Updated JavaScript test dependencies to resolve high-severity brace-expansion and js-yaml advisories.
+
+===================== RELEASE NOTES 4.24 =====================
+* unrealities: [Performance] Panels no longer re-render on the internal style events the UI toolkit emits while widgets are being created (dozens at launch and on every pick); they re-render only when the theme actually changes. Removes the 2-3 second stall after the window appears and most sub-second stalls between picks.
+* unrealities: [Bug] Clear Inactive Datasets now keeps every dataset of a live set (as listed by the sync manifest) plus your active dataset, instead of deleting and permanently excluding the live set's other formats. Automatic sync also no longer skips live-set datasets whose event name contains an underscore (e.g. Arena Direct Sealed).
+* unrealities: [Bug] The Auto deck filter no longer switches to a color pair the active dataset has almost no per-card data for (sparse Quick Draft files could flip to e.g. WU with values for only 11 cards, showing '-' everywhere). Auto now stays on All Decks until at least 30 cards carry a win rate for the detected pair, and the Deck Filter and Card Pool Colors dropdowns no longer list pairs the dataset reports at 0.0%.
+* unrealities: [Bug] Fixed multi-second freezes after each pick in drafts whose packs contain cards no dataset knows (e.g. new-set basic lands). Resolving such a card rewrote the custom card cache, which invalidated the dataset list and re-parsed every dataset file on the UI thread. The dataset list now re-reads only files that actually changed, resolved cards survive dataset switches instead of being looked up again every draft, and IDs that never resolve stop retrying after a few attempts. The dataset index is also saved between runs (Temp/dataset_index.json), so launching the app no longer re-reads every dataset file; with 120 datasets that was a 10-second hang on every start.
+* unrealities: [Bug] Open Lanes bars are now scaled relative to the strongest color with a much lower floor, so drafts on sparse Quick Draft datasets show visible bars instead of a few pixels. Pack 2 is still excluded on purpose because it passes in the other direction.
+* adverseselection: [Feature] The Card Pool tab has a new Colors dropdown for viewing your drafted pool's win-rate columns under any color pair. It defaults to Follow Deck Filter, so nothing changes until you pick a pair; an override affects only the Card Pool tab, leaving the Live Pack advisor, Compare and Deck Builder on the top-bar Deck Filter. The tab's status label names the archetype the columns reflect.
+* unrealities: [Reliability] The top-bar Deck Filter and the Card Pool Colors dropdown now share one selector component. Dropdown entries are rebuilt only when the loaded dataset's archetype list changes, and a saved selection the new dataset lacks falls back cleanly instead of showing stale labels.
+* unrealities: [Bug] Loading a practice dataset now refreshes the top-bar event and Deck Filter dropdowns; previously the refresh failed silently.
+
+===================== RELEASE NOTES 4.23 =====================
+* unrealities: [Bug] Automatic dataset sync now downloads only sets listed as live in the server manifest, rather than the entire historical warehouse. Existing historical datasets remain untouched and manual downloads remain available. Missing/invalid live-set metadata skips sync; an empty schedule now clears the published live-set list.
+* unrealities: [Reliability] Manual 17Lands downloads validate card names, image fields, and numeric statistics before caching or applying ratings. Malformed cached rows are fetched again; missing/null statistics remain supported.
+* unrealities: [Bug] Manual dataset exports now validate a temporary file before atomically replacing the saved copy. Write, serialization, validation, and replacement failures preserve the previous file. Failed saves report an error and retain the active dataset instead of reporting download success.
+* unrealities: [Security] The releases website now escapes release and asset text, removes executable HTML, and permits only HTTP(S) links in release notes.
+* unrealities: [Reliability] Missing-card metadata resolves in a separate worker so slow SQLite or Scryfall requests do not freeze the UI or log scanner. Failed lookups retry with backoff rather than becoming permanently hidden cached cards; stale results are discarded after a dataset switch.
+* unrealities: [Bug] ID-less draft resets now clear the previous pool when a new draft starts without a join event, while retaining historical replay and picks recovered before pack history.
+* unrealities: [Bug] Restored application update notifications with a prompt to open the official release page. Disabling Auto-Sync Cloud Datasets now also prevents notification-triggered background downloads.
+* unrealities: [Security] Automatic dataset sync now rejects unsafe filenames and destinations outside Sets. Downloads are streamed within compressed and decompressed size limits, verified against the manifest's SHA-256 checksum, and checked for valid metadata and card ratings before replacing cached data. Rejected files keep their prior cached copy; independent valid updates can still install.
+* unrealities: [Bug] Startup and live scanning now select datasets by set, event format, and requested user group rather than taking the first dataset for the set. Fixed matching formats being sorted behind unrelated formats. Matching user selections are retained; All users is preferred otherwise. Missing event datasets clear prior statistics instead of silently using another format's ratings.
+* unrealities: [Reliability] Daily ETL now stops publication if historical GitHub Pages data cannot be restored, its manifest is missing or corrupt, a referenced dataset is absent, or saving the new manifest fails. Warehouse initialization requires explicit opt-in when gh-pages does not exist, and concurrent ETL deployments are serialized to preserve historical datasets.
+* unrealities: [UX/UI] Added Clear Inactive Datasets to remove all downloaded datasets except the active one. Individually deleted and bulk-cleared datasets now stay excluded from automatic downloads across restarts. Restore Deleted Datasets enables them again. Renamed Clear Set History to Reset Dataset Cache to clarify that it refreshes cached data rather than permanently removing unwanted datasets.
+* unrealities: [Bug] Fixed Sealed Studio sessions sharing saved decks across separate Arena entries (#205). Sessions now use the entry transaction ID when no draft ID is available, and restored decks are clamped to the current pool's owned copies while basic lands remain unlimited.
+* unrealities: [Bug] Auto Lands now counts card copies rather than distinct names in Sealed Studio and the custom Deck Builder (#205). A deck with 23 spells under 20 names now receives 17 basics instead of 20. Mana-base color demand also weights every spell copy, including hybrid costs.
+* unrealities: [Bug] Sealed Studio clipboard imports now respect Deck, Sideboard, Commander and Companion sections (#205). Exported sideboard cards remain outside the main deck, and missing main-deck cards still trigger the Partial Import report.
+* unrealities: [Bug] Mana simulation derives produced colors from rules text instead of treating every ramp-tagged card as a five-color source (#205). It now limits lands to one drop per turn and shares the previous turn's mana budget across ramp deployments, preventing multiple mana rocks from each spending the same full budget. Ramp deployment remains a conservative approximation; mana from separately cast prepared spells is not modeled.
+* unrealities: [Feature] Daily dataset ETL now uses MTGpile's announced Arena event feed instead of a manually maintained calendar. Supported set names and formats are resolved against Scryfall and 17Lands catalogs. The website calendar is generated with source attribution and freshness metadata; stale or unavailable schedules fail the ETL run.
+
+===================== RELEASE NOTES 4.22 =====================
+* unrealities: [Bug] Fixed archetype win rates being silently ignored for most color pairs (#203, reported by mcnianyu). The Deck Builder suggestions, the draft Advisor, Auto-Optimize Deck and deck power scoring looked up color-pair data under an alphabetical key ("BU", "GW") while datasets store it in WUBRG order ("UB", "WG"), so only Rakdos and Golgari matched. Every other pair quietly fell back to the All Decks GIH WR. Card ratings, deck power scores and suggested builds now use the archetype-specific numbers for all ten pairs, so expect some ratings and deck rankings to change.
+* unrealities: [Bug] Reworked the mana simulator's castability checks (#203, reported by mcnianyu). Each mana symbol now needs its own land or mana source, so a single Swamp no longer pays for {B}{B} and a dual land counts once, not once per color. Hybrid symbols such as {G/U} can be paid with either color. Mana rocks and other fixers only help once they could actually have been cast on an earlier turn. Cards are judged by their printed cost, so a 6-drop with landcycling no longer counts as a castable 2-drop. The "T2/T3/T4 Play", "Perfect Curve" and "Color Screwed (T3)" simulation stats (and the deck scores that use them) will shift, usually toward fewer castable plays and more color screw, and now better reflect what the mana base can actually cast.
+* unrealities: [Bug] When building deck suggestions or running Auto-Optimize Deck failed, the error handler itself crashed, which could leave the Deck Builder loading overlay stuck on screen. The "Builder Error" / "Optimization Failed" messages are now shown as intended.
+* unrealities: [Misc] The deck builder, deck scorer and mana simulator modules can now be imported on their own. A circular import had made them depend on another module being loaded first (#203).
+
+===================== RELEASE NOTES 4.21 =====================
+* unrealities: [Bug] Fixed Cube dataset downloads reporting the correct game count (e.g. 99,513 games for the Latest Event) but then warning that 0 cards matched. The card-data request uppercased the 17Lands expansion name ("CUBE - POWERED"), which 17Lands matches case-sensitively and answers with an empty list; the name is now sent exactly as 17Lands lists it. Also affects Cube, Cube - Planar, Chaos, Ravnica and Remix - Artifacts.
+* unrealities: [Bug] Because every fresh Cube download had been coming back empty, "All Time" Cube datasets in the tool were stale files from earlier versions and were missing cards added to the cube since. Re-download the Cube dataset after updating to pick up the current card pool; "All Time" now includes every card from the latest event.
+
+===================== RELEASE NOTES 4.20 =====================
+* dorianlauwers-source: [Bug] Fixed the Linux build crashing on startup on distributions shipping Tcl 9 (Fedora 42+, Nobara, Bazzite) with `invalid command name "::msgcat::mcmset"` (#196). The existing guard patched the wrong reference; it now covers the call site ttkbootstrap actually uses.
+* dorianlauwers-source: [Feature] Player.log is now found automatically on Linux for Flatpak Steam, snap Steam, secondary Steam libraries (libraryfolders.vdf), Lutris, Bottles and plain Wine prefixes (#197). Previously only a native Steam install in the default library was detected; when several logs exist, the most recently written one is used.
+* unrealities: [Feature] A Player.log path entered manually in Settings is now pinned: it outranks auto-discovery and is never silently overwritten, so multi-install setups can lock the tool to the right log. Clearing the field re-enables auto-discovery.
+* unrealities: [Bug] The card-database search on Linux now covers the same Steam roots and Wine prefixes as the new log discovery (Flatpak, snap, secondary libraries, Lutris, Bottles, plain Wine). Before, a Flatpak/snap user could get their log found while the card database silently failed to load.
+* unrealities: [Bug] Lutris and Bottles installs are now matched by pattern instead of a fixed directory name, so custom bottle/game names are detected; home directories containing glob special characters no longer break Wine-prefix discovery.
+* unrealities: [UX/UI] When multiple Arena logs are discovered, the full candidate list is written to the app log, and discovery errors (unreadable Steam configs or prefixes) are now logged instead of silently skipped.
+* unrealities: [Misc] Updated dependencies: pywin32 is now pinned to 312 (the old 306 pin had no Python 3.14 wheels, breaking `poetry install` from source on Windows), and the tier-scraper tooling moved to Jest 30.
+
+===================== RELEASE NOTES 4.19 =====================
+* unrealities: [Bug] Fixed Contender Drafts not being recognized during live drafting (#187). The scanner never ran its pack/pick parsers for Contender events, so no pack suggestions appeared and the deck builder saw zero picks until the initial deck was submitted. Contender Drafts are now handled like the other human live draft formats.
+* unrealities: [Bug] Fixed the AI deck suggester generating broken mana bases. One-shot fixers (e.g. Treasure makers) were counted as full permanent any-color sources, which could leave splash colors with zero lands (e.g. one Island under five blue spells); basics are now allocated to every color the deck actually plays.
+* unrealities: [Bug] The AI deck suggester now always offers at least one single- or dual-color deck. A deck built in two colors with a single off-color card from a gold/5-color card was mistakenly treated as multicolor and dropped, leaving only "soupy" 3+ color suggestions; color identity now ignores incidental one-off splash pips.
+* unrealities: [Bug] The deck suggester no longer plays cards that have no 17Lands data in an established set (e.g. unplayable cards nobody drafts). Such cards were being scored from a metadata heuristic meant only for a set's first day and could end up recommended.
+* unrealities: [UX/UI] Manual downloads are now labeled with their Time Period preset (e.g. "All (Latest Event)") in the Datasets table instead of a placeholder date range, record the set's true start date, and no longer overwrite each other when different presets are downloaded on the same day.
+
+===================== RELEASE NOTES 4.18 =====================
+* unrealities: [Bug] Fixed a major issue where 17Lands card and color statistics only reflected the most recent day of data (e.g. ~500 games instead of the full set). The tool now requests the correct "All Time" period, matching the numbers shown on 17Lands.
+* unrealities: [Bug] Migrated card statistics to 17Lands' new `/api/card_data` endpoint. The retired endpoint had stopped honoring the color archetype and time period filters, which made every archetype display identical "All Decks" numbers and left win rates empty in some formats.
+* unrealities: [UX/UI] The dataset download screen now offers a Time Period drop-down (All Time, Latest Event, Last Week, etc.) in place of manual start/end dates, mirroring 17Lands.
+* unrealities: [UX/UI] On first launch after updating, the app performs a one-time refresh of the corrected 17Lands datasets and clears the stale local cache automatically.
+
+===================== RELEASE NOTES 4.17 =====================
+* unrealities: [Feature] Added a toggle in Preferences to completely disable the Splash Screen on startup for users who prefer a silent background load (#179).
+* unrealities: [Bug] Fixed an issue where card tooltips failed to download artwork due to new Scryfall API security requirements rejecting requests without User-Agent headers (#182).
+* unrealities: [UX/UI] Added an "Image Unavailable" visual fallback to card tooltips. This also prevents a bug where the tooltip window would occasionally get stuck at the top-left corner of the monitor if an image download failed.
+* unrealities: [UX/UI] Fixed an issue on Linux where the Splash Screen spawned as an unmanaged window. Linux users can now properly move or minimize the splash screen while datasets download in the background.
+
+===================== RELEASE NOTES 4.16 =====================
+* unrealities: [Feature] Added full support for **Contender Draft**, MTG Arena's new high-stakes Best-of-1 Limited format.
+* unrealities: [Development] Completely migrated the project's dependency management from Pip (`requirements.txt`) to **Python Poetry**. This drastically improves deterministic builds across Windows, macOS, and Linux, and unifies the local development environment.
+* unrealities: [Development] Massive overhaul of the automated testing suite. Added dozens of deep-logic UI, integration, and mathematical tests, successfully pushing the overall codebase test coverage above 80%.
+* unrealities: [Bug] Fixed an issue where the background thread handling exports to Sealeddeck.tech from the Sealed Studio could throw a `NameError` due to scope nesting.
+* unrealities: [Bug] Fixed a potential UI crash in headless/Linux environments where the X11 window manager rejects "Always on Top" floating window commands.
+* unrealities: [Bug] Fixed a database mapping issue where integer-based color symbols were incorrectly compared as strings during local MTG Arena data extraction.
+* unrealities: [Documentation] Completely refreshed the `README.md` and `/docs` to reflect the new Poetry installation commands, updated features, and cleaned up legacy troubleshooting steps.
+
+===================== RELEASE NOTES 4.15 =====================
+* unrealities: [Major Feature] Mana Base Optimization: The "Auto-Lands" and AI Deck Optimizer now actively simulate dozens of mathematical land permutations instead of relying on static heuristics
+* unrealities: [Alpha Feature] Added a workspace specifically designed for Sealed deckbuilding. Features an interactive visual drag-and-drop mode, detailed list views.
+* unrealities: [Feature] AI Sealed Shell Generator: Automatically generate the top 3 mathematically optimal deck shells for your specific Sealed pool (e.g., Best 2-Color, Greedy Splash, Aggro Curve) using the Monte Carlo engine.
+* unrealities: [Feature] Offline Day-1 Evaluation Engine: The Advisor can now accurately evaluate cards based purely on Scryfall metadata (CMC, Rarity, Tags) and Tier Lists to generate recommendations instantly on Day 1 before 17Lands data is fully populated.
+* unrealities: [Feature] Practice Mode: Added "Tools" to the top menu bar allowing you to generate a random Sealed pool or import one from your clipboard to practice deckbuilding.
+* unrealities: [UX/UI] All data tables now automatically stretch their columns to fill the available window width, preventing empty space and improving readability.
+* unrealities: [UX/UI] Added a "System Paths" section to the Preferences window allowing users to manually paste the file paths for `Player.log` and `MTGA_Data`, solving issues where OS file pickers could not navigate to hidden system folders.
+* unrealities: [Bug] Fixed an issue where AutoScrollbars would sometimes throw mapping errors or fail to properly hide/show on resizing.
+* unrealities: [Bug] Resolved bugs regarding caching, file paths, and API fallback logic for smooth Day-1 performance.
+* unrealities: [Bug] Fixed issue where Tooltips for cards near the bottom of the screen would fail to display or instantly disappear. Also added support for proper tooltip rendering on negative multi-monitor setups.
+* unrealities: [Bug] Launch Error: No module named 'PIL._tkinter_finder' #176
+* unrealities: [Bug] Read Player.log menu item can't access a Player.log located inside a hidden folder #177
+* unrealities: [Performance] Fixed a severe memory leak where viewing hundreds of card tooltips over a long session would permanently pin high-resolution images in RAM. The app now uses a strict LRU cache to keep memory usage low.
+* unrealities: [Performance] Radically improved the Monte Carlo Simulator. Ported the core engine to a vectorized NumPy/Numba C-extension, dropping simulation time for 10,000 games
+* unrealities: [Bug] Hardened the Scryfall tag downloader against strict API rate limits (HTTP 429). The app now actively pauses and retries instead of silently failing, ensuring your datasets always have card roles (Removal, Evasion, etc.).
+* unrealities: [Bug] Fixed an AI evaluation bug where cost-reduction text containing specific mana pips (e.g., "costs {1} and {U} less") was ignored, causing the engine to incorrectly penalize the tempo of highly castable cards.
+* unrealities: [Bug] Fixed a blindspot in the Day-1 Heuristic engine where expensive creatures with powerful keywords (Reach, Vigilance, Ward, Lifelink) were incorrectly penalized as "vanilla" creatures.
+* unrealities: [Bug] Fixed an issue in the Auto-Lands generator where hybrid mana costs containing generic numbers or 'X' (e.g., {2/W}) could disrupt the pip-counting math and skew basic land allocations.
+* unrealities: [UX/UI] Eradicated several "silent failures". The app will now pop up an explicit alert if Windows Defender/OneDrive blocks your preferences from saving, or if the AI Auto-Optimizer fails to run.
+* unrealities: [UX/UI] Added an "Image Unavailable" text fallback to the Visual Deckbuilder and Sample Hand generator if a card's artwork fails to download due to network drops.
+
+===================== RELEASE NOTES 4.14 =====================
+* unrealities: [Feature] Improvements to the Github Pages site. Added direct download links to the "Today's Pipeline Activity" table.
+* unrealities: [Bug] Fixed an issue on the GitHub Pages landing site where the latest release version would get stuck on "Checking...".
+* unrealities: [Bug] Fixed a severe macOS issue (especially on Sequoia) where the application would get stuck in an endless Screen Recording permission loop when attempting to scan P1P1.
+* unrealities: [Bug] Segmentation fault fatal crash on load #166
+* unrealities: [Bug] Fixed an issue where the application would not display basic lands
+* unrealities: [Bug] Fixed clicking on a card name who was truncated
+* unrealities: [UX/UI] Removed P1P1 screenshot functionality as MTG Arena has fixed logging for Premier and Traditional Draft
+* unrealities: [Bug] Fixed an issue where double faced cards were not displayed #170
+
+===================== RELEASE NOTES 4.13 =====================
+* unrealities: [Bug] Fixed not displaying Powered Cube sets
+* unrealities: [Feature] Easily readable currently available sets: https://unrealities.github.io/MTGA_Draft_17Lands/
+
+===================== RELEASE NOTES 4.12 =====================
+* unrealities: [Major Feature] Automated Cloud Datasets. The app now synchronizes the latest pre-compiled 17Lands datasets for active MTG Arena formats in the background on startup, drastically reducing wait times.
+* unrealities: [Feature] Active Set Sorting. The Datasets tab dropdown now automatically pins currently active MTG Arena sets to the very top of the list (synced with the live calendar), complete with a visual separator line.
+* unrealities: [Feature] Zero-Day Card Recognition. Basic lands and alternate art cards now instantly display their correct names on release day by dynamically querying your local MTG Arena database for unknown IDs, completely eliminating the wait for third-party API updates.
+* unrealities: [Feature] Custom Dataset Tagging. Manually downloaded datasets are now stamped with a "Custom" tag and exact date-range in the UI so they aren't confused with live cloud datasets.
+* unrealities: [Feature] Added an "Always On Top" toggle in Preferences.
+* unrealities: [Bug] Fixed a fatal crash ("not enough values to unpack") that occurred when attempting to download datasets for Cube events.
+* unrealities: [Bug] Fixed an application hanging issue by forcing the background processes to cleanly terminate when the window is closed.
+* unrealities: [Bug] Macos p1p1 screenshot permissions #158
+* unrealities: [Bug] Cannot download dataset for Cube - Powered #160
+
+===================== RELEASE NOTES 4.11 =====================
+* unrealities: [Bug] Fixed a critical data-fetching issue where historical draft formats (such as the recent Foundations Quick Draft) would incorrectly display 0.0% win rates for all cards. The application now properly passes the start and end dates to the 17Lands API to retrieve accurate historical telemetry.
+* unrealities: [UX/UI] Comprehensive overhaul of the UI scaling system. Replaced hardcoded pixel sizes and fonts with a dynamic scaling engine across the entire application (Dashboard, Deck Builder, Mini Mode, Tooltips, etc.)
+
+===================== RELEASE NOTES 4.10 =====================
+* unrealities: [Bug] Fixed a fatal application crash because of requirements update
+* unrealities: [Bug] Fixing automated release script
+
+===================== RELEASE NOTES 4.09 =====================
+* unrealities: [Major Feature] Overhauled Post-Draft Dashboard. Replaced the legacy recap screen with a deep-dive, 3-tab layout (Draft Recap, Synergy & Roles, Mana & Curve). The dashboard now explicitly calculates your Biggest Steals and Reaches with exact Pack/Pick math, and displays Top Creature Tribes and Card Roles.
+* unrealities: [Major Feature] Unified Deck Builder. The automated "Deck Suggester" and manual "Custom Deck Builder" have been fused into a single, cohesive "Deck Builder" tab.
+* unrealities: [Feature] Recalibrated Deck & Pool Scoring. The 'Power Level' and 'Pool Quality' metrics have been normalized to a realistic 100-point scale (75 = Average, 90+ = Elite) to provide much more accurate and rewarding feedback, properly aligning with expected win-loss records.
+* unrealities: [Feature] On-Demand Optimization: Moved the intensive Monte Carlo AI Optimizer to an explicit button in the Simulation tab. Initial archetype generation is now lightning fast, and you can run the brute-force optimizer on your tweaked decks whenever you're ready.
+* unrealities: [Bug] Fixed a critical MTG Arena database mapping bug where Subtypes (e.g., 'Ninja', 'Human') were accidentally overwriting Base Types (e.g., 'Creature', 'Land'). This fixes issues where Swamps were categorized as Creatures and completely broke the mana curve simulator.
+* unrealities: [Bug] Fixed a severe state-tracking bug where starting consecutive drafts, or the app catching up on missed picks, would cause the app to fail to wipe the previous card pool and merge multiple drafts together.
+* unrealities: [Bug] Fixed a fatal application crash that could occur on startup when using the "System (Native)" theme on macOS or Windows.
+
+===================== RELEASE NOTES 4.08 =====================
+* unrealities: [Major Feature] AI Monte Carlo Auto-Optimizer. Click the "Auto-Optimize Deck" button to unleash a background simulation engine that mathematically tests different deck permutations (16 lands vs 17 lands, swapping out expensive 5-drops for efficient 2-drops) across thousands of games to find the perfect 40-card configuration.
+* unrealities: [Feature] Added an AI Advisor Summary to the simulation tab. It translates raw simulation percentages into actionable advice and actively scans your sideboard to suggest specific 1-for-1 card swaps to fix curve or consistency issues.
+* unrealities: [Feature] Added an interactive "Sample Hand" generator that dynamically downloads full artwork and displays your opening hand in a vertically-fanned stack. It automatically draws a new hand when evaluating a deck and is fully scrollable for smaller displays.
+* unrealities: [Feature] Overhauled the Frank Karsten Mana Base Engine. It now accurately detects universal fixers (including tokens and land searchers), intelligently resolves hybrid mana toward your core colors, and sets strict limits on splash basics to prevent starving your primary colors.
+* unrealities: [Feature] Added an "Auto-Switch Deck Filter to Best Colors" toggle in Preferences to explicitly control automatic lane tracking.
+* unrealities: [Feature] Overhauled the Deck Builder tab to explicitly generate and display a separate "Sideboard" tab.
+* unrealities: [UX/UI] Added a color-coded grading system (🟢 Great, 🟡 Fair, 🔴 Poor) to the simulation metrics to help instantly evaluate if a deck is statistically sound.
+* unrealities: [UX/UI] Re-designed the visual indicator for picked cards. The Live Pack table now pulses a smooth green gradient animation for 1 second upon picking a card before settling on a solid color.
+* unrealities: [UX/UI] Made the "Stats & Analysis" tab in the Deck Builder fully scrollable to accommodate decks with massive amounts of tags and synergies.
+* unrealities: [UX/UI] Completely resolved the visual readability issues in the "Visual View" Card Pool tab. Cards are now rendered using explicitly highly-legible hex combinations instead of inheriting restrictive framework styles.
+* unrealities: [UX/UI] Radically fixed tooltip flickering and persistence. Tooltips now use an intelligent singleton manager with dynamic mouse offsetting, completely eliminating the bug where tooltips would rapidly open and close or fail to disappear.
+* adverseselection: [UX/UI] Add scrollbars to all tables and overflowing panels
+* adverseselection: [UX/UI] Drag-to-reorder columns
+* adverseselection: [Bug] Fix dashboard sash resetting on every pick
+* unrealities: [Bug] Fixed a fatal crash on startup (`Duplicate element`) when using the "System (Native)" theme. Added a safe-mode recovery loop that automatically reverts to default settings and restarts the app if a theme failure occurs, preventing lockouts.
+* unrealities: [Bug] Hardened 17Lands network requests by implementing a global data sanitizer. Corrupted special characters (e.g. 'Bespoke B?' instead of 'Bespoke Bō') returned by 17Lands endpoints are now intercepted and corrected instantly to prevent application failures.
+* unrealities: [Bug] Fixed a rendering glitch where the Dashboard sidebar would slightly expand and contract its width upon every new pick due to aggressive UI resetting.
+* unrealities: [Bug] Fixed a critical state-corruption bug where playing consecutive drafts (or missing the start of a draft) would cause the app to endlessly merge new picks into your previous deck's card pool, resulting in 50+ card pools. The app now strictly detects pick progressions and enforces a clean wipe when time-travel or cross-draft pollution is detected.
+
+===================== RELEASE NOTES 4.07 =====================
+* unrealities: [Major Feature] Introduced "Value Over Replacement" (VOR) to the Advisor Engine. The app now mathematically analyzes the MTG set upon download to map its "Format Texture." It actively identifies when a card fulfills a highly scarce role (e.g., if a set only has one viable Red 2-drop at common) and applies a massive score bonus to prioritize drafting scarce resources over highly-replaceable filler.
+* unrealities: [Feature] Added "Archetype Glue" detection. The Advisor now explicitly identifies Commons and Uncommons that dramatically over-perform in your specific color lane, applying an aggressive score multiplier so they correctly outrank generic, off-color Rares.
+* unrealities: [UX/UI] Enhanced the "Auto" Deck Filter mode. The dashboard now displays a dynamic label next to the filter dropdown showing exactly which color lane the app has detected and its associated win rate (e.g., `(Auto: Selesnya 57.5%)` or `(Auto: Detecting...)`).
+* unrealities: [UX/UI] The P1P1 OCR scanner now instantly hides the application window, takes the screenshot, and reappears. This ensures your draft tool never accidentally blocks the Magic Arena cards during the screen capture.
+* unrealities: [Bug] Fixed an issue where the application would incorrectly reset the event type dropdown (e.g., reverting back to a default format) when picking your first card due to MTG Arena's transition from temporary Transaction IDs to permanent Draft IDs.
+* unrealities: [Bug] Fixed a core indentation bug that was completely preventing the "Auto-Switch Deck Filter" feature from analyzing your pool and detecting your lane.
+* unrealities: [Bug] Fixed a severe file-pathing bug that caused macOS and Linux standalone apps to crash or spawn blank, invisible windows when opening Card Tooltips due to OS write-permission restrictions.
+* unrealities: [Bug] Fixed a state-tracking issue where using the P1P1 OCR scanner would accidentally trick the app into clearing its memory at Pick 2, preventing the "Seen Cards (Wheel Tracker)" from populating at Pick 9.
+
+===================== RELEASE NOTES 4.06 =====================
+* unrealities: [Major Feature] Official Standalone Support for macOS and Linux. The application is now distributed as native, pre-compiled binaries for Mac (.app) and Linux (.tar.gz), removing the need to install Python manually. The auto-updater fully supports these new platforms.
+* unrealities: [UX/UI] Added Right-Click Context Menus to the data tables. You can now right-click any card to instantly send it to the Comparisons tab, copy its name, or look it up on Scryfall.
+* unrealities: [UX/UI] You can now click on card names directly inside the Advisor Recommendations panel to instantly view their detailed tooltips.
+* unrealities: [UX/UI] The Live Pack table now highlights the specific card you picked in green, providing instant visual confirmation of your selection.
+* unrealities: [UX/UI] The Live Pack table no longer disappears or shows a "Waiting for next pack..." banner between picks. It now cleanly displays your previous pack until the next one physically arrives.
+* unrealities: [UX/UI] Basic lands no longer trigger empty tooltips when hovered or clicked, and the Advisor Engine will accurately ignore them unless they are the literal last card in the pack.
+* unrealities: [UX/UI] Reduced the default size of welcome messages and improved text wrapping when the window is resized.
+* unrealities: [UX/UI] Added smaller UI scale options down to 40% in Preferences for users on smaller displays.
+* unrealities: [UX/UI] Adjusted default button paddings to make them less bulky on Windows.
+* unrealities: [UX/UI] Fixed a visual bug where the Pool Balance pie chart was improperly aligned.
+* unrealities: [Feature] The Dataset Download process now displays a detailed summary messagebox when completed. This summary reports the exact 17Lands Card Coverage matching percentage, making it immediately obvious if 17Lands or MTGA data is missing or out-of-sync. It also reports why Scryfall tags may be missing.
+* unrealities: [Feature] Added "Good Stuff (Soup)" to the Deck Builder as a fallback generation option for disjointed drafts with heavy fixing.
+* unrealities: [Feature] The Splash screen now explicitly notifies you if it is resuming a "Recovered Session" from a previous app closure.
+* unrealities: [Feature] Deeply integrated draft state persistence so closing the app or crashing guarantees exact draft position recovery.
+* unrealities: [Bug] Fixed a critical log parsing issue where MTGA's numeric draft IDs were causing the application to incorrectly wipe the draft memory and wheel tracker mid-draft.
+* unrealities: [Bug] Fixed a bug where MTG Arena occasionally writes broken, unescaped JSON to the log file, which was causing the app to silently miss pack data.
+* unrealities: [Bug] Fixed a UI layout bug where the main data tables would sometimes get crushed to zero width when starting a new draft.
+* unrealities: [Bug] Fixed an issue where Scryfall tags were missing for newly released sets. Scryfall delays adding the 'is:booster' attribute to new cards, which was previously filtering them out of our queries.
+* unrealities: [Bug] Fixed a crash unpacking cached Scryfall tag tuples that would break the download process if a cache hit occurred.
+* unrealities: [Bug] Fixed an issue where the application would not correctly separate and track consecutive drafts of the exact same event type.
+* adverseselection: [Bug] Suppress returnable indicator for user-picked cards.
+
+===================== RELEASE NOTES 4.05 =====================
+This is a major performance and stability update focused on speed, responsiveness, and smarter draft advice.
+
+## Performance & Concurrency Improvements
+
+- Application now launches instantly with a new background loading system
+- Eliminated UI freezes, spinning wheels, and startup hangs
+- Offloaded Card Tooltip image downloading to a dedicated thread pool to prevent CPU bogging and stuttering during rapid mouse movements
+- Implemented Atomic File Writes and thread-safe locks for configuration and dataset caching, preventing file corruption if the app closes unexpectedly
+- Dramatically reduced CPU usage during drafts
+- Faster dataset validation and near-instant archetype switching
+
+## Advisor Engine v5.1 — “Archetype Gravity”
+
+- Evaluates all 10 color pairs simultaneously
+- Dynamically shifts from global stats to archetype-specific data as the draft progresses
+- Stronger synergy detection within your selected colors
+- Encourages lane commitment beginning late Pack 1
+
+## UI & Quality Improvements
+
+- Fixed a text clipping issue on Windows where the bottom tails of letters (like g, p, y) were cut off by dynamically calculating and scaling table row heights based on native OS font metrics
+- Redesigned the "Waiting for Draft" and "No Datasets" dashboard screens to perfectly center and include helpful tips for customizing Themes, Columns, and Preferences
+- Restored the "Win Rate Format" feature: the new data tables now correctly display Letter Grades (A+ to F) or 5-point Ratings if selected in Preferences
+- The Preferences window is now fully accessible directly from the Mini Mode gear menu
+- Higher-resolution card images in tooltips
+- Tooltips intelligently reposition to avoid screen clipping
+- Real-time status updates during P1P1 OCR scanning
+- Window size and layout now reliably restore
+
+## New Features
+
+- Automatic update checker
+- Proactive dataset download when starting a new draft format
+
+## Stability & Log Parsing Fixes
+
+- Completely rebuilt the core log parsing engine to be thread-safe and highly resilient to malformed JSON data, fixing multiple issues where the app would silently ignore draft events
+- Fixed an issue in Pick-Two Drafts where the Wheel Tracker (Seen Cards) would not appear. It now correctly triggers at Pick 5 (accounting for 4-player pods) instead of Pick 9
+- Fixed a critical log parsing bug where missing MTGA `Draft.Notify` lines (frequently occurring on P1P2) would cause the app to permanently fall "one pick behind" the active draft. The app now safely rescues missed packs using backup telemetry data
+- Fixed an internal list-referencing bug that was corrupting the Wheel Tracker (Seen Cards) across all draft formats
+- Fixed rare OCR scanning crash
+- Fixed consecutive draft data carryover issue
+- Resolved reload blank-screen issue
+- Multiple threading, UI event-loop (re-entrancy), and race-condition fixes
+- Resolved a failure where the "Reload" button would leave the dashboard in an "Idle" state
+- Fixed an issue where the "Download" button would not download the dataset for the selected set
+- Fixed an issue where the table sorting was not being preserved across application restarts
+
+===================== RELEASE NOTES 4.04 =====================
+* unrealities: [Major Feature] Overhauled "Compact Overlay" into a significantly more powerful "Mini Mode." It now includes a built-in Advisor panel, Signal Meter, Mana Curve, and Deck Balance charts, allowing for a fully functional drafting experience in a small, always-on-top window.
+* unrealities: [Feature] Added a dedicated "Card Pool" tab to the Mini Mode, making it easier to track your current draft picks and collection progress without switching back to the main window.
+* unrealities: [UX/UI] Improved column management in Mini Mode; the window now automatically expands its width when adding new data columns to ensure they remain readable.
+* unrealities: [UX/UI] Standardized table font sizes and column widths across all views for a more consistent and professional aesthetic.
+* unrealities: [UX/UI] Enhanced Card Tooltips to prevent multiple overlapping popups; opening a new tooltip now automatically closes the previous one.
+* unrealities: [Bug] Fixed a layout bug where the sidebar would sometimes fail to reclaim space when panels were collapsed or hidden.
+
+===================== RELEASE NOTES 4.03 =====================
+* unrealities: [Bug] Fixed an issue where the Mana Curve chart displayed two separate "6+" columns on the X-axis. All high-cost cards are now correctly combined into a single 6+ bucket.
+* unrealities: [UX/UI] Moved the Advisor Recommendations panel into the top of the right sidebar, drastically freeing up vertical space for the main draft tables. Added a solid-colored, pill-shaped score badge next to the card names for a much cleaner, modern look.
+* unrealities: [UX/UI] The "Open Lanes" bar chart now strictly uses standard MTG color codes (White, Blue, Black, Red, Green) instead of inheriting arbitrary UI theme colors, making it much easier to read at a glance.
+* unrealities: [UX/UI] Implemented persistent application layout saving. The app now remembers your exact window size, where you dragged the divider line between the dashboard and the bottom tabs, and which sidebar panels you left collapsed.
+* unrealities: [UX/UI] Fixed a font rendering issue on Windows where the bottom of letters like "g" and "p" were being clipped in the data tables.
+* unrealities: [UX/UI] Added a resize grip to the bottom right of the Compact Overlay, allowing you to freely drag and adjust its width/height. Its dimensions are now saved to your preferences.
+
+===================== RELEASE NOTES 4.02 =====================
+* unrealities: [Bug] Fixed a fatal crash on startup (`locale.Error: unsupported locale setting`) affecting Windows users with specific regional/language formats by safely patching the UI library's calendar initialization.
+* unrealities: [Bug] Fixed an issue where changing the archetype filter dropdown did not update the win rates displayed in the Card Pool and Comparisons tabs.
+* unrealities: [Feature] Expanded the Deck Builder's search algorithm to analyze the top 4 colors in a pool (up from 2), generating a much wider variety of distinct archetype suggestions (highly beneficial for Sealed pools).
+* unrealities: [UX/UI] Streamlined the Card Tooltip UI
+* unrealities: [UX/UI] Adjusted the row highlight background color for Black cards in the data tables from a harsh dark gray to a pastel silver to improve text readability and match the aesthetic of the other colors.
+
+===================== RELEASE NOTES 4.01 =====================
+* unrealities: [Bug] Fixed an issue where "Cube - Powered" events would fail to load dataset data due to legacy cache artifacts and strict string spacing mismatches (#125).
+* unrealities: [Bug] Fixed an issue where the Card Pool and Comparisons tables would turn completely blank when the "Tags" column was added to the view.
+* unrealities: [Bug] Fixed an issue where clicking a card to view its tooltip would stop working after right-clicking to add or remove table columns.
+* unrealities: [Performance] Disabled Scryfall community tag harvesting for Cube events to prevent severe API timeouts and application freezes during dataset downloads.
+* unrealities: [UX/UI] Added live progress tracking to the Dataset Download screen during the tag harvesting phase, ensuring the app no longer appears frozen when building a new set.
+* unrealities: [UX/UI] Added visual card role tags (e.g., 🎯 Removal) to the Advisor Recommendations panel.
+* unrealities: [Documentation] Cleaned up legacy v4 architecture artifacts in the business logic documentation to reflect the new v5 Compositional Brain.
+
+===================== RELEASE NOTES 4.0 =====================
+* unrealities: [Major Redesign] Completely overhauled the UI using a modern, tabbed interface powered by ttkbootstrap. Introduced a persistent Live Dashboard alongside dedicated tabs for Datasets, Card Pool, Deck Builder, Comparisons, and Tier Lists.
+* unrealities: [Major Feature] Introduced "The Compositional Brain" tactical advisor. Replaced static win-rate thresholds with dynamic Z-scores, compositional math, and relative wheel probability.
+* unrealities: [Major Feature] Added a draggable, always-on-top Compact Overlay mode featuring a translucent glass effect for seamless single-monitor drafting.
+* unrealities: [Performance] Implemented a "Zero-Idle" Fast Path in the log scanner. The application now checks log file growth before parsing, drastically reducing idle CPU usage and disk I/O thrashing.
+* unrealities: [Performance] Offloaded Card Tooltip image downloading to a background thread and added local disk caching, completely eliminating UI freezes when clicking cards.
+* unrealities: [Performance] Moved P1P1 OCR image scanning to an asynchronous background thread with a visual "Scanning..." indicator, preventing the application from locking up during API calls.
+* unrealities: [Feature] Completely rewrote the Deck Suggester to generate distinct archetypes (Consistent, Greedy/Splash, Tempo) utilizing Frank Karsten's mana base math to auto-generate perfect mana bases.
+* unrealities: [Feature] Upgraded Signal Detection to track wheel signals by comparing P1P9 contents against P1P1 contents to determine the true "Retention Rate" of color quality.
+* unrealities: [UX/UI] Consolidated all configuration options into a modernized Preferences window with real-time UI updates.
+* unrealities: [UX/UI] Expanded Dataset Update notifications to display highly verbose details, including Full Set Name, Event Type, User Group, and formatted local vs. remote game counts.
+* unrealities: [UX/UI] Replaced the redundant "Logs" button with a "Reload" button. Clicking this performs a complete reset and re-parse of the current log file to instantly fix desync issues.
+* unrealities: [UX/UI] Added visual sort indicators (▲ / ▼) to the column headers of all data tables.* unrealities: [UX/UI] Added momentary "Copied! ✔" visual feedback to buttons when exporting decks or card pools to the clipboard.
+* unrealities: [UX/UI] Added exact numeric labels floating above the Mana Curve chart bars in the sidebar.
+* unrealities: [UX/UI] The application header now displays the full, human-readable Set Name (e.g., "Outlaws of Thunder Junction") instead of just the 3-letter set code.
+* unrealities: [UX/UI] Added support for custom .tcl themes and introduced several built-in Magic-themed color palettes ("Mana Flairs").
+* unrealities: [Architecture] Refactored the entire codebase into a clean `src/` directory structure, separating UI components, core logic, and the new advisor engine.
+* unrealities: [Architecture] Added comprehensive Markdown documentation in a new `docs/` directory covering system architecture, domain models, and external integrations.
+* unrealities: [Bug]: confirmation window hidden #117
+* unrealities: [Bug]: local_data_folder not found when Arena is installed in additional Steam library on second disk #118
+* unrealities: [Bug]: Taken Cards window persists in Sealed play #83
+* unrealities: Handle Arena Limited Qualifier Draft
+* unrealities: Added bump_version script
+
+===================== RELEASE NOTES 3.38 =====================
+* ebertin42: Fixed Scryfall API 400 Bad Request error by adding User-Agent headers to set retrieval requests
+
+===================== RELEASE NOTES 3.37 =====================
+* jsherin & unrealities: [Bug]: Color pair win percentages missing #108
+* unrealities: Dynamic User Game Count: dynamic threshold for card color ratings. The default is 5000
+* unrealities: Allow User to Export Draft Data via JSON or CSV
+* unrealities: Beta Setup for Signals and Persist Settings
+* dhannum: add support for path when installed via steam
+
+===================== RELEASE NOTES 3.36 =====================
+* FiYir: Address missing dependencies in v3.35
+
+===================== RELEASE NOTES 3.35 =====================
+* FiYir: Moved the Seventeenlands code to a separate seventeenlands.py file.
+* FiYir: Moved the dataset download code to a separate download_dataset.py file.
+* FiYir: Moved the existing notifications to a separate notifications.py file.
+* FiYir: Added dataset notifications to notifications.py.
+* FiYir: Added a section label to the card tooltip.
+* FiYir: Added ui_progress.py
+* FiYir: Moved APPLICATION_VERSION to constants.py
+
+===================== RELEASE NOTES 3.34 =====================
+* FiYir: Handle Powered Cube Draft (BUG-95)
+* Unrealities: File extractor test
+
+===================== RELEASE NOTES 3.33 =====================
+* FiYir: Pick-Two Support for Omenpath
+* p3p3fr0g: Linux Pathfix
+
+===================== RELEASE NOTES 3.32 =====================
+* FiYir: Fix: Add logic to support card database path extraction from the Arena log for Linux users ([Bug]: error in file_extractor: card missing #78)
+* FiYir: Fix: Update query to support card database changes from the recent Arena patch ([Bug]: database changes after recent patch #80)
+* FiYir: Feature: Replaces the broken Chrome extension (see [Bug]: 17Lands Tier List Scraper Extension is no longer working #62) with an integrated API-based solution. Continues to support old tier lists.
+
+===================== RELEASE NOTES 3.31 =====================
+* FiYir: Fix issue [Bug]: Application not detecting quick draft #71
+* FiYir: Sort the colors of multi-colored cards by WUBRG
+* FiYir: Enable color identity will no longer change the row color of mana fixing cards to gold
+* FiYir: Add "# Games" to the Download Dataset window to help players assess when datasets are large enough for use
+* FiYir: Move all Alchemy sets to the bottom of the set list
+* FiYir: Adjust a few deck suggester parameters to reduce the preference for control decks
+* FiYir: Replace File>Open with File>Read Draft Log, and add File>Read Player.log and File>Open Player.log
+
+===================== RELEASE NOTES 3.30 =====================
+* Fix issue [Bug]: Application does not track taken cards, but can see offered cards in drafts #70
+* Fix issue [Bug]: Application not detecting quick draft #71
+* Fix issue [Bug]: Application stuck at P3 Pick 14 #72
+
+===================== RELEASE NOTES 3.29 =====================
+* BachenbergS added Default Linux Log-File Path #61
+* Fix issue [Bug]: not recognizing quick draft #66 (Log formatting updated)
+
+===================== RELEASE NOTES 3.28 =====================
+* FiYir removed the obsolete Bayesian Average setting
+* FiYir ensured that fields are blank (instead of showing 0.0 or NA) in the main window, taken cards window, and card popup when 17Lands data is unavailable
+
+===================== RELEASE NOTES 3.27 =====================
+* FiYir addressed issue around sealed deck pools
+
+===================== RELEASE NOTES 3.26 =====================
+* FiYir Fixed issue [Bug]: OTJ ArenaDirect is detected as MH3 ArenaDirect and no picks are detected #42
+
+===================== RELEASE NOTES 3.25 =====================
+* FiYir released feature: Dataset Pre-Download Check #38
+
+===================== RELEASE NOTES 3.24 =====================
+* FiYir released feature: Card Popup Archetype Stats #32: Add archetype stats to card popup window
+
+===================== RELEASE NOTES 3.23 =====================
+* FiYir Fixed issue [Bug]: Incorrect Arena Cube Start Date #30: The app now sets the correct start date for the Arena Cube.
+* FiYir Fixed issue [Bug]: App Uses Obsolete Datasets #29: Old datasets no longer block new datasets.
+
+===================== RELEASE NOTES 3.22 =====================
+* Update Arena Direct event
+
+===================== RELEASE NOTES 3.21 =====================
+* FiYir added support for the Arena Open, Qualifier, and Arena Direct events
+
+===================== RELEASE NOTES 3.20 =====================
+* Update README with more information on how P1P1 solution is implemented
+* Add P1P1 OCR setting to allow users to disable sending information to third parties
+* Add Save P1P1 Screenshots to allow users to see what data is being sent to third parties
+
+===================== RELEASE NOTES 3.19 =====================
+* FiYir & unrealities implemented a fix for P1P1 pack cards not being displayed. If you press the Refresh button, a screenshot will be sent to a third-party tool to determine the cards in the pack.
+* This experimental feature may be unstable or removed without notice.
+
+===================== RELEASE NOTES 3.18 =====================
+* FiYir added Windows executable build to help avoid flagged windows builds
+* leCoq42 added a user group drop-down and column to the 'Add Sets' window
+* leCoq42 modified the FileExtractor code so that it includes the user group in the 17Lands card data and deck color data endpoint calls
+* leCoq42 modified the dataset file name so that you can simultaneously store datasets for multiple user groups without overwriting the dataset
+* FiYir modified the dataset search code so that the old datasets are still supported. The old datasets have a user group of 'All'
+* FiYir modified the 'Data Source' options so that you can switch between the different user groups
+
+===================== RELEASE NOTES 3.17 =====================
+* Fix Taken Cards not displaying
+* FiYir added overlay.py test to avoid similar error in the future
+* FiYir replaced some module imports with function-level imports to simplify mocking
+* FiYir updated the metrics calculation functions to use built-in functions from the Statistics library, relocating the previous code to a new 'set_metrics' module.
+* FiYir fixed a bug where duplicate cards were mistakenly included in the metrics computation; now, only unique cards are considered.
+* FiYir added a method in the new 'SetMetrics' class to compute card percentiles using a normal distribution
+
+===================== RELEASE NOTES 3.16 =====================
+* Fix broken Windows build
+
+===================== RELEASE NOTES 3.15 =====================
+* Improve autocomplete on Card Compare
+* Add Git issues
+* Re-Added Wheel Display Option
+
+===================== RELEASE NOTES 3.14 =====================
+* Huge Improvements by FiYir && Truth-
+* FiYir added support for the new log events from the recent Arena update. My approach to this issue was a bit different from yours, and I decided to try to make the change backward compatible and potentially future-proof. WOTC has reverted changes in the past, so it's possible that they might revert these ones. I verified my changes for premier, quick, and traditional drafts (see tests/test_card_logic.py), but not sealed.
+* FiYir fixed the Chrome plugin, which had stopped working a while ago. I also modified the UI change a bit to make it clearer that this is not part of the 17Lands site.
+* FiYir fixed some broken application code related to tier comments and split cards.
+* FiYir changed the limited_sets code so that when you download a set, you also download the bonus sheet, special guest, list, etc. This was an existing feature in the original project that I believe was used for downloading cube datasets. I just made the change for all of the sets. If you delete your old Temp/temp_set_list file, the app will create a new one with the modified set codes.
+* FiYir refactored the code so that the latest versions of PIL and Pydantic are supported.
+* FiYir added GitHub workflows for running the pytest test cases whenever a pull request is created. It includes workflows for Windows, macOS, and Ubuntu.
+* Truth- addressed an issue with the original tool where it wouldn't download card data if the ALSA or ATA values were null (below the confidence threshold).
+* Truth- Replaced the old card compare autocomplete with a custom version. You now use the up and down arrow keys to cycle through matches.
+
+===================== RELEASE NOTES 3.13 =====================
+* Add recent bonus sheet sets (WOE, OTJ)
+
+===================== RELEASE NOTES 3.12 =====================
+* Re-added code for QuickDraft that was unnecessarily modified
+
+===================== RELEASE NOTES 3.11 =====================
+* Forked as previous owner has archived the repo
+* Updated to Python 3.12
+* OTJ Alchemy release on May 7, 2024 moved "Payload" to top-level
+
+===================== RELEASE NOTES 3.10 =====================
+* Application updates will no longer reset the settings
+* The visibility of the Current Draft display, Deck Source options, Deck filter options, and Refresh button can now be toggled in the settings menu
+* Columns 2-7 are now fully configurable
+* Table columns can no longer be resized manually
+* Opening duplicate windows is no longer possible
+* Colorless cards now have their own row color
+* Fixed a bug that caused incorrect row colors with the color identity setting
+* Fixed a seald card pool duplication bug
+* Added an About window (Help->About) that has links to Github and 17Lands
+* The Taken Cards window will automatically open when a sealed event is detected
+* Replaced the "Powered by 17Lands" label with a label displaying the Github project name
+* Modified the debug log entries
+* Adjusting the grades so that the mean is now a weak C+ instead of a C
+
+===================== RELEASE NOTES 3.09 =====================
+* Bug Fix: Fixed a Scryfall data parsing affected double-sided cards (Issue #30)
+
+* Modifications: 
+** Linked the MOM and MUL sets to the MAT set (Issue #31)
+** Updated the sort order of identifiable sets in the set list to match 17Lands (MAT will be listed after MOM)
+** Improved troubleshooting by displaying the Arena ID for unidentified cards
+
+* New Feature: Added the ability to create a temporary set list file at ./Temp/temp_set_list.json for filling in missing sets
+
+===================== RELEASE NOTES 3.08 =====================
+* Bug Fix: Fixed a Chrome extension issue that was preventing users from downloading their own tier lists while logged in to 17Lands (Issue #28)
+
+* Modifications:
+** Added retries to the set list download process
+** Users can now set the Arena log path through File->Open instead of using the -f CLI argument
+** The application will now store the Arena log path in the config.json file
+** Renamed the Chrome extension to "17Lands Tier Scraper"
+
+* New Feature: The Chrome extension will now download the tier list comments
+** The comments are listed at the bottom of the card tooltip
+** An asterisk next to the tier list grade will denote a card comment (*C+)
+
+===================== RELEASE NOTES 3.07 =====================
+* Bug Fix: Fixing an Arena database parsing issue
+* Modified Feature: Linking the Shadows of the Past set to the Shadows over Innistrad Remastered set
+* Modified Feature: Making some adjustments to the UI elements
+
+===================== RELEASE NOTES 3.06 =====================
+* Bug Fixes:
+** Some of the meld cards were missing from the BRO set
+** Opening the Deck Suggester would freeze the application if the user had a diverse card pool
+** The CMC was calculated incorrectly for some of the BRO artifact creatures
+
+* Modified Feature: Modified the auto filter logic
+
+===================== RELEASE NOTES 3.05 =====================
+* Bug Fix: Removing problematic sections from the TierScraper17Lands manifest
+
+* Modified Feature: For all of the tables, the application will now retain the table sort order between picks and UI changes (enhancement #19)
+
+* Modified Feature: The application will now synchronize the Scryfall set list with the 17Lands set list
+
+* Modified Feature: Changed Games Not Drawn Win Rate to Games Not Seen Win Rate
+===================== RELEASE NOTES 3.04 =====================
+* Bug Fixes:
+** Fixing the application auto-update feature - users will need to re-download the executable
+** Fixing the DMU/Y23DMU set download issues by adding support for the local Arena files that were modified in a recent Arena update
+** Modifying the Scryfall API processing logic (backup)
+** Fixing an image display issue with the card tooltips
+
+* New Feature: Added a UI Size setting in the settings menu
+
+===================== RELEASE NOTES 3.03 =====================
+* Bug Fix: The application will use the UTF-8 codec when reading the Arena player.log file (Issue #17)
+
+* Bug Fix: Made some changes to address some text color and scaling issues (Issue #15)
+** The dark mode theme is disabled for Mac users
+** The config.json file has a scale_factor field that can be used to scale the application
+
+* Data Update: Added Games Drawn Win Rate and Number of Games Drawn data
+
+* Modified Feature: The application will now set the row colors based on a card's mana cost, ignoring kicker and ability costs (Issue #16)
+
+* Modified Feature: The Auto filter is now capable of identifying decks with 3-colors
+
+* New Feature: The new Enable Color Identity setting can be used to toggle a card's listed colors
+** Enabling the setting will display a card's mana cost AND ability/kicker costs
+
+* New Feature: The Taken Cards window now has card-type filters (i.e., Creature, Lands, Instants/Sorceries, and Other)
+
+===================== RELEASE NOTES 3.02 =====================
+* Data Update: Added support for the Arena Cube
+** The set option is located at the bottom of the set list
+
+* New Feature: Added card grades (see the Win Rate Grades section of the README)
+
+* New Feature: Chrome extension now adds a label text box to the tier list page
+
+* Modified Feature: Modified the card rating calculation (see the Win Rate Ratings section of the README)
+
+* Modified Feature: The set list will no longer contain unreleased sets
+** The application will automatically list a set once it's released
+
+* Modified Feature: Tier list data will now be displayed as grades
+
+* Modified Features: Removed/disabled the curve and color bonuses
+** These features will be readded once they are modified to function with the new ratings/grades/win rate options
+
+* UI Updates:
+** The tooltips will no longer appear outside of the bounds of the screen
+** The Set Data window will now display the status during the build process
+** Fixed various table formatting issues
+
+===================== RELEASE NOTES 3.01 =====================
+* Bug Fix: The application can now re-detect an active draft if Arena is closed mid-draft (Issue #13)
+
+* Bug Fix: The Copy to Clipboard buttons will now work with Arena and Sealeddeck.tech
+
+* Data Update: The application now supports the remastered Amonkhet and Kaladesh sets
+
+* Data Update: The application will now collect all of the fields listed on the www.17lands.com/card_ratings page (excluding rarity,# Seen, and #Picked)
+
+* UI Updates: 
+** The application is now using a dark mode theme
+** The tooltip has been reworked to better display the card data
+** The row colors can now be toggled using the Enable Card Colors setting (default: disabled)
+** The Taken table layout has been reworked
+** The ratings feature can now be toggled using the Win Rate Format setting (default: percentage)
+** Three configurable columns have been added (default: disabled)
+** The Deck Filter drop-down has been detached from the column drop-downs and now sets the filter value for all of the fields in a table (no more All GIHWR or All ALSA)
+** Tables can be sorted by clicking on the column header
+
+===================== RELEASE NOTES 2.96 =====================
+* Bug Fix: The application will now support back-to-back drafts
+
+* Modified Feature: The application can now parse the reformatted card files that were modified in a recent Arena update
+** The application can now build data sets using local files instead of Scryfall data
+
+===================== RELEASE NOTES 2.95 =====================
+* Bug Fix: The application can now read tier list files created using the Chrome extension (Issue #12)
+** The downloaded tier lists need to be placed in the new Tier folder
+
+* Bug Fix: The deck suggester will now correctly calculate the deck ratings
+
+* New Feature: Added support for multiple tier lists per set (Issue #12)
+** Tier lists will appear as Tier# (<Label>) in the drop-downs (i.e., Tier0 (Test), Tier1 (HBG), etc.).
+
+* Modified Feature: The tier scraper extension will now automatically populate the Set and Label fields with data collected from the tier list page
+** Follow the revised steps in ./Tools/TierScraper17Lands/README.txt
+
+* Documentation Change: Added a Tier List Ratings note to the Card Logic section of the README
+
+===================== RELEASE NOTES 2.91 =====================
+* New Feature: For the filter drop-downs, users can use the Deck Filter Format setting to switch between the color combinations (i.e., UB, BG, WUG, etc.) and the guild/shard/clan names (i.e., Dimir, Golgari, Bant, etc.)
+
+* Modified Feature: The application will store the card localization data in a temp file to speed up the set download process
+
+* Modified Feature: The card tooltips will no longer list the names of the other card sides
+** The tooltip will display all of the images for double-sided cards, but not for Specialize cards 
+
+* Bug Fix: The application will no longer list the Crimson Vow set as Double Feature
+
+* Documentation Change: Added a Card Ratings note to the Card Logic section of the README. This note summarizes how the card ratings are calculated
+
+===================== RELEASE NOTES 2.87 =====================
+* New Feature: Added support for Alchemy drafts
+** Alchemy sets added to the set drop-down in the Set Data window.
+** The Alchemy drafts will be listed as Y##<base set> (e.g. Y22SNC).
+** For Alchemy drafts, the application will list the Alchemy data sets, denoted by a [Y##] prefix, and the base data sets.
+
+===================== RELEASE NOTES 2.86 =====================
+* Modified Feature: The application will now build data sets that include alternate card art, Alchemy cards, and cards with Alchemy revisions.
+** The tooltips for the alternate art cards will display the original card art.
+
+* Modified Feature: Added support for non-standard drafts (draft events, competitions, etc.)
+** The application will parse all non-standard drafts as premier drafts, excluding the MWM bot draft.
+
+* Modified Feature: The application will primarily build data sets using local files instead of Scryfall.
+** Scryfall will be used as a backup in case there is an issue with the local files.
+
+* UI Change: Added a window to remind users that 17Lands only updates their card data once a day.
+
+===================== RELEASE NOTES 2.85 =====================
+* Bug Fix: The downloaded sets will now be visible in the Set Data window
+
+* Bug Fix: The Bayesian average feature will now work with the "ALL GIHWR" filter
+
+* Modified Feature: Debug logs will now use UTC timestamps
+
+* Modified Feature: Disabling the Draft Log by default
+
+===================== RELEASE NOTES 2.84 =====================
+* New Feature: Data Source drop-down for selecting data set (i.e. Premier, Quick, Sealed, etc.)
+
+* New Feature: Enable/Disable draft log (Settings menu option)
+
+* New Feature: Enable/Disable Bayesian average (Settings menu option)
+
+* New Feature: Data set now includes Number of Games In Hand (GIH) * visible in card tooltip
+
+* Modified Feature: The file search logic will now search multiple drives (Issue #7)
+
+* UI Changes:
+** Settings menu option taken out of Data drop-down
+** Application is no longer resizable 
+
+* File Changes: 
+** Sets will now be stored in the Sets folder
+** Debug logs will be stored in the Debug folder
+
+===================== RELEASE NOTES 2.83 =====================
+* New Feature: If Scryfall doesn't have the card Arena IDs, then the tool will retrieve the IDs from local Arena files
+
+* Modified Feature: The tool will fill out incomplete data sets from 17Lands (Issue #6)
+
+* Modified Feature: Scrollbar added to Set Data window
+
+===================== RELEASE NOTES 2.82 =====================
+* New Feature: Using Bayesian average for small data sets
+
+* New Feature: Added support for sealed (BO1) and traditional sealed (BO3)
+
+* Modified Feature: Disabling the color bonus and curve bonus by default
+
+* Note: When downloading the Streets of New Capenna set, use ID 80152 for the first couple of weeks
+
+===================== RELEASE NOTES 2.81 =====================
+* Modified Feature: Auto Highest Rated * the auto filter will now display the highest rated pick rating of the two leading color pairs
+** Replaces the questionably useful Auto Averaging feature that averaged the ratings of the two leading color pairs
+** Addresses an issue where highly rated cards that matched one color pair were listed below mediocre cards that matched the pivot color
+    
+* New UI Feature: Data Source Field * there is now a data source field on the main window that lists the source of the card data (i.e. QuickDraft, PremierDraft, TradDraft data files)
+** If the user is playing a NEO premier draft, then the application will pull data from NEO_PremierDraft_Data.json and list "PremierDraft" as the data source
+
+* New Feature: Data file verification * the application will check to see if the data file (e.g. NEO_PremierDraft_Data.json) is structuraly valid.
+** If a file isn't valid, then it won't be listed in the Set Data window
+
+===================== RELEASE NOTES 2.80 =====================
+* New Feature: Auto Averaging * see the card logic and settings sections of the README
+
+* New Feature: Color Bonus * see the card logic and settings sections of the README
+
+* New Feature: Curve Bonus * see the card logic and settings sections of the README
+
+* Modified Feature: Moved the 17Lands notice information to the main window
+
+* Modified Feature: Changed the minimize/maximize hotkey from Ctrl+F to Ctrl+G and added a note to the main window
+
+* Bug Fixes:
+** The auto filter logic has been reworked (Issue #3) * see the card logic section of the README
+** The tool will no longer fail to calculate pick ratings due to incomplete 17Lands data (Issue#2 a continuation of Issue#1)
+** The tool will not generate an extra log file while drafting
+
+===================== RELEASE NOTES 2.73 =====================
+* New Feature: Added settings options for hiding the missing cards and deck stats tables
+
+* New Feature: Settings will be saved between restarts
+
+* Modified Feature: After pick 15, the auto filter will now remain at "All Decks" until there's a clear leading color pair
+
+* Bug Fixes:
+** Clicking on the reset config drop-down option will no longer prevent the deck suggester from working
+** * Reset config has been replaced with a default settings button in the settings window
+** Picking basic lands will no longer prevent the deck suggester from suggesting decks with non-basic lands
+** Picking basic lands will no longer prevent the taken cards window from listing all of the taken cards
+** Incomplete 17Lands data will no longer result in inaccurate pick ratings (Issue #1) 
+
+===================== RELEASE NOTES 2.72 =====================
+
+* Modified Feature: Added input checks and retry logic to the download set process
+
+* Bug Fix: The application now supports the Kamigawa traditional draft
+
+* Note: When downloading the Kamigawa set, ID 79418 is no longer required (use the default 0)
+
+===================== RELEASE NOTES 2.71 =====================
+
+* New Feature: Added support for MWM bot draft
+
+* Bug Fix: Restarting is no longer required when playing consecutive drafts
+
+===================== RELEASE NOTES 2.70 =====================
+
+* New Feature: Tier List 
+** Follow the instructions in Tools/TierScraper17Lands/README.txt
+** Added a Tier drop-down option to the filters
+** Downloading the set is still required
+
+* UI Change: Added 17Lands startup and embargo notices so that the application is compliant with the 17Lands usage guidelines (https://www.17lands.com/usage_guidelines)
+
+* Feature Note: Use ID 79418 when downloading the Kamigawa: Neon Dynasty set
+
+* Bug Fix: The application will no longer generate excessive log entries after a quick draft has ended
+
+* Bug Fix: The application will no longer get stuck if the draft includes basic lands

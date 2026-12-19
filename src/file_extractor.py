@@ -6,8 +6,10 @@ import time
 import json
 import datetime
 import itertools
+import glob
 import re
 import sqlite3
+import tempfile
 from typing import Dict
 from src import constants
 from src.logger import create_logger
@@ -73,21 +75,111 @@ def decode_mana_cost(encoded_cost):
     return decoded_cost, cmc
 
 
-def search_arena_log_locations(arg_location=None, config_location=None):
+def _linux_steam_libraries():
+    """
+    Every Steam library root on Linux: the well-known install locations plus any
+    extra library declared in libraryfolders.vdf (games on a second drive).
+    """
+    home = os.path.expanduser("~")
+    roots = [os.path.join(home, root) for root in constants.STEAM_ROOTS_LINUX]
+    libraries = list(roots)
+
+    for root in roots:
+        for config_path in (
+            os.path.join(root, "config", "libraryfolders.vdf"),
+            os.path.join(root, "steamapps", "libraryfolders.vdf"),
+        ):
+            try:
+                with open(config_path, "r", encoding="utf-8", errors="replace") as file:
+                    libraries.extend(re.findall(r'"path"\s+"([^"]+)"', file.read()))
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                logger.error(
+                    f"Error reading Steam library folders from {config_path}: {error}"
+                )
+
+    # libraryfolders.vdf usually re-declares the root it lives in, and several
+    # roots are symlinks to each other, so de-duplicate while keeping order.
+    return list(dict.fromkeys(libraries))
+
+
+def linux_arena_log_locations():
+    """
+    Return every existing Player.log on this machine, most recently written
+    first. Covers native Steam, Flatpak Steam, snap, secondary Steam libraries,
+    Lutris, Bottles and plain Wine prefixes.
+
+    Paths are canonicalised because Flatpak symlinks `data` to `.local/share`,
+    which would otherwise yield the same file under two different names.
+    """
+    home = os.path.expanduser("~")
+    candidates = []
+
+    for library in _linux_steam_libraries():
+        candidates.append(
+            os.path.join(
+                library,
+                "steamapps",
+                "compatdata",
+                constants.MTGA_STEAM_APPID,
+                "pfx",
+                "drive_c",
+                "users",
+                "steamuser",
+                constants.LOG_LOCATION_APPDATA_SUFFIX,
+            )
+        )
+
+    for prefix in constants.WINE_PREFIXES_LINUX:
+        # The prefix entries are glob patterns; only the home directory needs
+        # escaping (it can legally contain [, ], ? or *).
+        pattern = os.path.join(
+            glob.escape(home),
+            prefix,
+            "drive_c",
+            "users",
+            "*",
+            constants.LOG_LOCATION_APPDATA_SUFFIX,
+        )
+        candidates.extend(glob.glob(pattern))
+
+    found = {}
+    for candidate in candidates:
+        try:
+            real = os.path.realpath(candidate)
+            if os.path.isfile(real):
+                found[real] = os.path.getmtime(real)
+        except OSError as error:
+            logger.error(f"Error checking Arena log candidate {candidate}: {error}")
+
+    ordered = sorted(found, key=found.get, reverse=True)
+    if len(ordered) > 1:
+        logger.info(
+            f"Multiple Arena logs found, using most recently written: {ordered}"
+        )
+    return ordered
+
+
+def search_arena_log_locations(arg_location=None, config_location=None, config_pinned=False):
     """
     Top 1% Robustness: Prioritizes system paths over stored paths to avoid
-    test-pollution issues (e.g. stale pytest paths in config).
+    test-pollution issues (e.g. stale pytest paths in config) — unless the
+    stored path was pinned by the user in Settings, in which case it outranks
+    auto-discovery so a deliberate choice is never silently overridden.
     """
     # 1. Highest Priority: Manual command line argument
     if arg_location and os.path.exists(arg_location):
         return arg_location
 
-    # 2. Second Priority: System Default Paths (The "Real" Game logs)
+    # 2. A user-pinned location beats auto-discovery as long as it still exists.
+    if config_pinned and config_location and os.path.exists(config_location):
+        return config_location
+
+    # 3. System Default Paths (The "Real" Game logs)
     system_paths = []
     if sys.platform == constants.PLATFORM_ID_LINUX:
-        system_paths.append(
-            os.path.join(os.path.expanduser("~"), constants.LOG_LOCATION_LINUX)
-        )
+        system_paths.extend(linux_arena_log_locations())
     elif sys.platform == constants.PLATFORM_ID_OSX:
         system_paths.append(
             os.path.join(os.path.expanduser("~"), constants.LOG_LOCATION_OSX)
@@ -101,7 +193,7 @@ def search_arena_log_locations(arg_location=None, config_location=None):
         if path and os.path.exists(path):
             return path
 
-    # 3. Lowest Priority: The path stored in config (might be stale/temp)
+    # 4. Lowest Priority: The unpinned path stored in config (might be stale/temp)
     if config_location and os.path.exists(config_location):
         # Additional check: Does the path look like a temp folder?
         if "/private/var/" not in config_location and "/tmp/" not in config_location:
@@ -302,33 +394,8 @@ class FileExtractor(UIProgress):
         self.combined_data["color_ratings"] = color_ratings
 
     def _get_linux_steam_library_paths(self):
-        """Parses Steam config to find library folders on Linux"""
-        library_paths = []
-        config_paths = [
-            os.path.expanduser("~/.local/share/Steam/config/libraryfolders.vdf"),
-            os.path.expanduser("~/.steam/steam/config/libraryfolders.vdf"),
-            os.path.expanduser(
-                "~/.steam/debian-installation/config/libraryfolders.vdf"
-            ),
-        ]
-
-        for config_path in config_paths:
-            if os.path.exists(config_path):
-                try:
-                    with open(
-                        config_path, "r", encoding="utf-8", errors="replace"
-                    ) as f:
-                        content = f.read()
-                        # Extract paths using regex to avoid external dependency
-                        # Format is usually: "path" "/path/to/library"
-                        matches = re.findall(r'"path"\s+"([^"]+)"', content)
-                        library_paths.extend(matches)
-                except Exception as error:
-                    logger.error(
-                        f"Error reading Steam library folders from {config_path}: {error}"
-                    )
-
-        return library_paths
+        """Steam library roots on Linux (shared with the Player.log discovery)."""
+        return _linux_steam_libraries()
 
     def download_card_data(self, database_size):
         """
@@ -1306,10 +1373,9 @@ class FileExtractor(UIProgress):
         return result
 
     def export_card_data(self):
-        """Build the file for the set data"""
+        """Validate a staged dataset before atomically replacing the saved copy."""
+        temp_path = None
         try:
-            import time
-
             # Stamp with the time_period preset (underscore-free so the
             # filename still splits into 5 segments) plus the fetch date, so
             # different presets downloaded the same day don't overwrite each
@@ -1331,17 +1397,17 @@ class FileExtractor(UIProgress):
             )
             location = os.path.join(constants.SETS_FOLDER, output_file)
 
-            with open(location, "w", encoding="utf-8", errors="replace") as file:
-                json.dump(self.combined_data, file)
+            fd, temp_path = tempfile.mkstemp(dir=constants.SETS_FOLDER, suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as file:
+                json.dump(self.combined_data, file, allow_nan=False)
 
             # Verify that the file was written
-            write_data = check_file_integrity(location)
+            write_data = check_file_integrity(temp_path)
 
             if write_data[0] != Result.VALID:
-                if os.path.exists(location):
-                    os.remove(location)
                 output_file = ""
             else:
+                os.replace(temp_path, location)
                 from src.utils import invalidate_local_set_cache
 
                 invalidate_local_set_cache()
@@ -1349,5 +1415,11 @@ class FileExtractor(UIProgress):
         except Exception as error:
             logger.error(error)
             output_file = ""
+        finally:
+            if temp_path and os.path.exists(temp_path):
+                try:
+                    os.remove(temp_path)
+                except OSError as error:
+                    logger.warning("Could not remove staged dataset: %s", error)
 
         return output_file

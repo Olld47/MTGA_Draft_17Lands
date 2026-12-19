@@ -41,8 +41,9 @@ a schedule file.
 | `config.py` | Centralizes all configuration: API delays, retry logic, WAF cooldowns, and definition of the 26 tracked color archetypes. |
 | `events.py` | Resolves MTGpile's announced Arena schedule into supported 17Lands jobs. Owns the feed URL, staleness check, title→format mapping, and set-code resolution. Exports `fetch_event_calendar`, `build_event_calendar`, `get_scheduled_events`. |
 | `utils.py` | Houses the `APIClient`. Wraps `requests` with robust exponential backoff, automated HTTP 429/403 (Cloudflare WAF) cooldowns, random anti-bot jitter, and a local `.api_cache` system. |
+| `events.py` | Fetches MTGpile's schedule, resolves set names through Scryfall and supported 17Lands codes, and selects active event windows. |
 | `extract.py` | Handles all network requests. Responsible for downloading base card definitions, Scryfall community tags (`otags`), and 17Lands archetype-specific win rates. |
-| `transform.py` | The "Data Sanitizer." Merges Scryfall IDs with 17Lands `arena_id`s, guarantees all 26 archetypes are pre-initialized (even if data is missing), and formats the payload exactly to the desktop client's expectations. |
+| `transform.py` | The "Data Sanitizer." Merges Scryfall IDs with 17Lands `arena_id`s, guarantees all 32 archetypes are pre-initialized (even if data is missing), and formats the payload exactly to the desktop client's expectations. |
 | `load.py` | Writes the final `.json.gz` files using **Atomic Writes** (writing to a `.tmp` file, then utilizing OS-level replacement) to prevent dataset corruption. |
 | `validate.py` | Post-transform data-quality checks (§6). Runs on the fully assembled dataset with no extra network calls to catch *silent* extraction failures. A check is `WARNING` (surfaced in the report) or `CRITICAL` (the caller skips saving so the previous good file keeps serving). |
 | `report.py` | Generates a highly detailed, professional execution summary detailing pipeline intent, data sizes, network errors, and warehouse state. |
@@ -53,8 +54,9 @@ a schedule file.
 The pipeline is designed to be highly respectful of community APIs:
 - **Scryfall Base Cards:** Cached locally for **7 Days**. (Base set data rarely changes).
 - **Scryfall Tags:** Cached locally for **7 Days**.
-- **17Lands/Scryfall GET Requests:** Cached transparently by `APIClient` for **12 Hours** using MD5 hashing of the full URL. If the pipeline crashes, rerunning it will instantly bypass previously successful network requests.
-- **Throttling:** 17Lands is rate-limited to 1 request per ~5 seconds. Scryfall is rate-limited to 1 request per 200ms.
+- **17Lands/Scryfall/MTGpile GET Requests:** Cached transparently by `APIClient` for **12 Hours** using MD5 hashing of the full URL. If the pipeline crashes, rerunning it will instantly bypass previously successful network requests. The GitHub Actions workflow saves both cache folders under a key that includes the run's date, so each day starts from the previous day's cache and entries expire by age.
+- **Throttling:** 17Lands is rate-limited to 1 request per 6 seconds. Scryfall is rate-limited to 1 request per 200ms. MTGpile requests are separated by at least 1 second.
+- **Hosts:** Every 17Lands request goes to `www.17lands.com`. The `api.17lands.com` host stopped answering (404 on every path) on 2026-11-07; a request to it is a bug.
 
 ## 5. Event Management (`server/events.py`)
 
@@ -160,11 +162,25 @@ colors filter, which collapses every archetype into a tiny copy of the
 Because 17Lands does not immediately have data for every color pair on Day 1 of a new format, the `transform.py` module strictly enforces a data contract for the Desktop UI:
 
 1. Every card must have an `"All Decks"` archetype.
-2. Every card must possess keys for all 26 possible archetypes (e.g., `UB`, `WUBRG`). 
+2. Every card must possess keys for all 32 archetypes (e.g., `UB`, `WUBRG`). 
 3. If 17Lands did not return data for an archetype, `transform.py` injects a placeholder object with `0.0` values. This prevents the Desktop App from throwing fatal `KeyError` exceptions when a user changes their deck filter in the UI. 
 4. The pipeline combines mtga_id (from 17Lands) and arena_ids (from Scryfall) into a single array to ensure Showcase, Retro, and Alternate Art card styles are successfully matched by the local MTG Arena log scanner.
 
 ## 8. Local Development
+
+### Warehouse preservation and deployment
+
+Each daily run restores the existing `gh-pages` branch before updating active datasets. A network or checkout failure stops the workflow. The ETL also rejects missing or malformed manifests, unsafe dataset filenames or checksums, and manifests referencing absent historical files. A failure saving the new manifest exits the process with an error, preventing deployment. ETL runs share a concurrency group so simultaneous runs cannot overwrite each other's warehouse snapshots.
+
+For a repository's first deployment, manually dispatch **Daily Dataset ETL Pipeline** with **initialize_warehouse** enabled. This only permits initialization after Git confirms that `gh-pages` does not exist; an existing branch must still restore successfully. Normal scheduled runs cannot initialize a replacement warehouse.
+
+### Client download checks
+
+The hosted `datasets` map retains historical files; it is not the automatic download list. The client requires an `active_sets` array and downloads only dataset keys whose exact set identifier (before the final format and user-group segments) appears in that array. This includes all hosted formats and user groups for each live set. Inactive local datasets and their manifest entries remain untouched. Missing or malformed active-set metadata skips sync, and an empty array downloads nothing. The publisher writes an empty `active_sets` array when no scheduled events are active while preserving the historical warehouse. Manual historical downloads remain available in Datasets.
+
+The desktop client permits only manifest filenames of the form `{dataset_key}_Data.json.gz`, with letters, digits, spaces, underscores and hyphens in the key. Destinations must resolve inside Sets, including existing symbolic links. It streams at most 32 MiB of compressed content, verifies SHA-256 over those compressed bytes, and decompresses at most 256 MiB. JSON metadata, date ranges and every card's archetype structure are validated before the cached dataset is atomically replaced. The local manifest is also written atomically. Rejected updates leave the prior dataset and its manifest entry intact and do not block independent valid datasets.
+
+The manifest and payload are trusted through HTTPS and GitHub Pages. SHA-256 checks detect payload/manifest mismatches; they do not authenticate a compromised publisher.
 
 To run the ETL pipeline locally for testing:
 

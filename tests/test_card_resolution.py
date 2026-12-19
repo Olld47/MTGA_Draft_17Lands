@@ -1,7 +1,4 @@
-"""Card getters stay nonblocking; the resolver retries and discards stale work.
-
-Ported from upstream unrealities/MTGA_Draft_17Lands (part of f16855a).
-"""
+"""Card getters stay nonblocking; the resolver retries and discards stale work."""
 import threading
 from unittest.mock import Mock
 

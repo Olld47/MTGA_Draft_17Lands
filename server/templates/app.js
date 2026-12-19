@@ -64,7 +64,7 @@ function initApp() {
                     const bodyHtml = formatMarkdown(rel.body);
                     const assetsHtml = renderAssets(rel.assets);
                     const relName = I18N.escapeHtml(rel.name);
-                    const relUrl = I18N.escapeHtml(rel.html_url);
+                    const relUrl = I18N.escapeHtml(safeWebURL(rel.html_url));
                     const verSafe = I18N.escapeHtml(ver);
 
                     if (i === 0) {
@@ -153,10 +153,49 @@ function formatVersion(tag) {
     return tag;
 }
 
+function escapeHTML(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+}
+
+function safeWebURL(value) {
+    try {
+        const url = new URL(value);
+        return ['https:', 'http:'].includes(url.protocol) ? url.href : '#';
+    } catch {
+        return '#';
+    }
+}
+
+// Only the formatting produced below is permitted; never trust release HTML.
+function sanitizeReleaseHTML(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const allowed = new Set(['H2', 'H3', 'STRONG', 'EM', 'CODE', 'A', 'LI', 'BR']);
+    for (const el of [...template.content.querySelectorAll('*')].reverse()) {
+        if (!allowed.has(el.tagName)) {
+            el.replaceWith(document.createTextNode(el.textContent));
+            continue;
+        }
+        for (const attr of [...el.attributes]) {
+            if (attr.name !== 'class' && !(el.tagName === 'A' && attr.name === 'href')) {
+                el.removeAttribute(attr.name);
+            }
+        }
+        if (el.tagName === 'A') {
+            el.setAttribute('href', safeWebURL(el.getAttribute('href')));
+            el.setAttribute('target', '_blank');
+            el.setAttribute('rel', 'noopener noreferrer');
+        }
+    }
+    return template.innerHTML;
+}
+
 // Helper: Lightweight Markdown Parser for Release Notes
 function formatMarkdown(text) {
     if (!text) return '';
-    let html = text;
+    let html = escapeHTML(text);
 
     // Headers
     html = html.replace(/^### (.*$)/gim, '<h3 class="text-lg font-bold text-slate-200 mt-4 mb-2">$1</h3>');

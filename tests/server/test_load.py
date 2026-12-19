@@ -5,7 +5,13 @@ import gzip
 import re
 from pathlib import Path
 from unittest.mock import patch
-from server.load import save_dataset, save_manifest, atomic_write, deploy_web_assets
+from server.load import (
+    save_dataset,
+    save_manifest,
+    save_calendar,
+    atomic_write,
+    deploy_web_assets,
+)
 from server import config
 
 
@@ -137,3 +143,17 @@ def test_deploy_resolves_repo_url_sentinels(output_dir):
         Path(__file__).resolve().parents[2] / "server" / "templates" / "nav.html"
     ).read_text(encoding="utf-8")
     assert "__GITHUB_REPO_URL__" in snippet, "nav.html should keep the sentinel"
+
+
+def test_save_calendar_writes_the_published_schedule(output_dir):
+    """The MTGpile calendar is a pipeline OUTPUT now, not a checked-in file, so
+    it has to land in OUTPUT_DIR for Pages to serve it."""
+    calendar = {
+        "as_of": "2026-12-13T00:00:00Z",
+        "events": [{"set": "FRA", "formats": ["PremierDraft"], "start_date": "2026-11-10"}],
+    }
+    save_calendar(calendar)
+
+    written = Path(config.OUTPUT_DIR) / "calendar.json"
+    assert written.exists()
+    assert json.loads(written.read_text(encoding="utf-8")) == calendar

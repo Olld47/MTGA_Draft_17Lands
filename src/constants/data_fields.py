@@ -81,7 +81,12 @@ DATA_SET_FIELDS = [
 
 FILTER_OPTION_ALL_DECKS = "All Decks"
 FILTER_OPTION_AUTO = "Auto"
+FILTER_OPTION_FOLLOW = "Follow Deck Filter"
 FILTER_OPTION_TIER = "TIER"
+# Auto only switches to a color pair when at least this many distinct cards
+# carry a win rate for it; thinner coverage renders almost every card as '-'.
+# The dropdowns themselves list every pair with a non-zero archetype win rate.
+AUTO_FILTER_MIN_CARDS = 30
 
 FIELD_LABEL_ATA = "ATA: Average Taken At"
 FIELD_LABEL_ALSA = "ALSA: Average Last Seen At"
@@ -268,7 +273,9 @@ __all__ = [
     "DATA_SET_FIELDS",
     "FILTER_OPTION_ALL_DECKS",
     "FILTER_OPTION_AUTO",
+    "FILTER_OPTION_FOLLOW",
     "FILTER_OPTION_TIER",
+    "AUTO_FILTER_MIN_CARDS",
     "FIELD_LABEL_ATA",
     "FIELD_LABEL_ALSA",
     "FIELD_LABEL_IWD",

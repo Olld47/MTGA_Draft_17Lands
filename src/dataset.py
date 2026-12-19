@@ -120,11 +120,7 @@ class Dataset:
         tmp_path = None
         try:
             with self._resolution_lock:
-                snapshot = {
-                    aid: self._card_metadata(card)
-                    for aid, card in self._fallback_ratings.items()
-                    if not str(card.get(DATA_FIELD_NAME, "")).isdigit()
-                }
+                snapshot = self._fallback_ratings.copy()
             fd, tmp_path = tempfile.mkstemp(dir=constants.SETS_FOLDER, suffix=".tmp")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(snapshot, f, indent=4)
@@ -368,15 +364,9 @@ class Dataset:
             for arena_id in id_list:
                 aid = str(arena_id)
                 card = ratings.get(aid) or self._fallback_ratings.get(aid)
-                if card and self._dataset is None:
-                    card = self._card_metadata(card)
                 unresolved = not card or str(card.get(DATA_FIELD_NAME, "")).isdigit()
                 if unresolved and self._retrieve_unknown:
                     self._pending_ids.add(aid)
-                # An unresolved entry is queued for the resolver and withheld
-                # from the result, so a raw numeric ID never reaches the UI
-                # once a real name can be fetched. Diagnostic callers that set
-                # skip_unresolved_ids=False still see the placeholder.
                 if card and (not unresolved or not self.skip_unresolved_ids):
                     # Prefer current statistics when this ID was resolved in an
                     # earlier session against a different dataset.
@@ -495,6 +485,7 @@ class Dataset:
                                 matched_card = dict(self._name_index[name])
                                 self._remember(ratings, aid, matched_card)
                                 result_map[aid] = matched_card
+                                made_new_cache_entries = True
                             else:
                                 fallback_card = {
                                     DATA_FIELD_NAME: name,
@@ -510,9 +501,6 @@ class Dataset:
                                 initialize_card_data(fallback_card)
                                 self._remember(ratings, aid, fallback_card)
                                 result_map[aid] = fallback_card
-                                self._fallback_ratings[aid] = self._card_metadata(
-                                    fallback_card
-                                )
                                 made_new_cache_entries = True
 
                             if aid in unknown_ids_to_fetch:
@@ -530,6 +518,9 @@ class Dataset:
                         DATA_SECTION_IMAGES: [],
                     }
                     initialize_card_data(fallback_card)
+                    result_map[aid] = fallback_card
+                    # Persist the placeholder so a later draft does not have to
+                    # re-resolve this ID from scratch.
                     self._fallback_ratings[aid] = self._card_metadata(fallback_card)
 
             if made_new_cache_entries:
