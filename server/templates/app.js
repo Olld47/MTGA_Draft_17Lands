@@ -85,7 +85,7 @@ function initApp() {
                                         </h2>
                                         <p class="text-slate-400 text-sm mt-1">${I18N.t('app.publishedOn', { date: dateStr })}</p>
                                     </div>
-                                    <a href="${relUrl}" target="_blank" class="mt-4 md:mt-0 text-sm bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg transition text-center border border-slate-600 shadow-sm">${I18N.t('app.viewOnGithub')}</a>
+                                    <a href="${relUrl}" target="_blank" rel="noopener noreferrer" class="mt-4 md:mt-0 text-sm bg-slate-700 hover:bg-slate-600 text-white px-4 py-2 rounded-lg transition text-center border border-slate-600 shadow-sm">${I18N.t('app.viewOnGithub')}</a>
                                 </div>
                                 <div class="text-slate-300 text-sm leading-relaxed font-sans">${bodyHtml}</div>
                                 
@@ -260,10 +260,16 @@ function sanitizeHtml(html) {
                 node.removeAttribute(attr.name);
             } else if (name === 'href' && !/^(https?:|mailto:)/i.test(attr.value)) {
                 node.removeAttribute('href');
-            } else if (name !== 'class' && name !== 'href') {
+            } else if (name !== 'class' && name !== 'href' && name !== 'target') {
                 node.removeAttribute(attr.name);
             }
         });
+        // target="_blank" without rel=noopener lets the opened page reach back
+        // through window.opener (reverse tabnabbing). Re-add it after the
+        // attribute allowlist, which strips author-supplied rel values.
+        if (node.tagName === 'A' && node.getAttribute('target') === '_blank') {
+            node.setAttribute('rel', 'noopener noreferrer');
+        }
         [...node.children].forEach(process);
     };
 
@@ -286,7 +292,10 @@ function renderAssets(assets) {
 
         const sizeMb = (asset.size / (1024 * 1024)).toFixed(1);
         const assetName = I18N.escapeHtml(asset.name);
-        const assetUrl = I18N.escapeHtml(asset.browser_download_url);
+        // Same protocol check as the release link: a GitHub asset URL is
+        // normally https, but a corrupted or hostile payload must not be able
+        // to put a javascript: URL into href.
+        const assetUrl = I18N.escapeHtml(safeWebURL(asset.browser_download_url));
 
         html += `
             <a href="${assetUrl}" class="flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs transition-colors ${colorClass}">
