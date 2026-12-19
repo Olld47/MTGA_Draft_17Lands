@@ -72,7 +72,7 @@ jobs:
           # Pre-release tags are pre-v<version>. They are the release identity;
           # deriving the tag from the file instead would publish a tag nobody
           # pushed. The prefix also keeps them out of publish-release.yml's
-          # "v*" pattern. workflow_dispatch has no tag, so it falls back to the
+          # release tag pattern. workflow_dispatch has no tag, so it falls back to the
           # file for a manual re-run.
           ref = os.environ.get('GITHUB_REF', '')
           ref_name = os.environ.get('GITHUB_REF_NAME', '')
@@ -90,7 +90,11 @@ jobs:
                       f'tag {ref_name} does not match tauri.conf.json version '
                       f'{version} (expected {expected}); bump the version or retag'
                   )
-          print(f"publishing {tag_name} from {ref or 'workflow_dispatch'}")
+          # Keep this free of nested double quotes: the whole program sits
+          # inside a shell double-quoted string, so an unpaired quote there
+          # would close it early.
+          origin = ref or 'workflow_dispatch'
+          print(f'publishing {tag_name} from {origin}')
 
           with open(os.environ.get('GITHUB_OUTPUT', ''), 'a') as f:
               f.write(f'tag_name={tag_name}\n')

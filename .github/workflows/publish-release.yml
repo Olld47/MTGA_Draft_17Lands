@@ -91,12 +91,16 @@ jobs:
           is_tag = ref.startswith('refs/tags/')
           tag_name = ref_name if is_tag else f'v{version}'
 
+          # The whole program is inside a shell double-quoted string, so no
+          # Python string in this block may use a double quote: even paired
+          # quotes flip shell quoting state and corrupt the code in between.
           if is_tag and ref_name != f'v{version}':
               sys.exit(
-                  f"tag {ref_name} does not match tauri.conf.json version "
-                  f"{version} (expected v{version}); bump the version or retag"
+                  f'tag {ref_name} does not match tauri.conf.json version '
+                  f'{version} (expected v{version}); bump the version or retag'
               )
-          print(f"releasing {tag_name} from {ref or 'workflow_dispatch'}")
+          origin = ref or 'workflow_dispatch'
+          print(f'releasing {tag_name} from {origin}')
 
           with open(os.environ.get('GITHUB_OUTPUT', ''), 'a') as f:
               f.write(f'tag_name={tag_name}\n')

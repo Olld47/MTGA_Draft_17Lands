@@ -623,3 +623,63 @@ def test_advisor_replay_is_manual_only():
     assert re.search(r"(?m)^\s+workflow_dispatch:", text), (
         "advisor-replay must remain manually dispatchable"
     )
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    ["publish-release.yml", "publish-pre-release.yml"],
+)
+def test_release_body_script_survives_shell_double_quoting(workflow):
+    """The body generator runs inside python -c "...".
+
+    The shell consumes double quotes before Python sees the program. An
+    unpaired quote closes the string early, but so does a *paired* one: the
+    first quote flips shell quoting to off, and the code in between is parsed
+    as shell commands. That is how both the pre-release and the release body
+    steps broke. Checking for an even quote count is not enough — run the
+    actual shell expansion and compile what Python would receive.
+    """
+    import subprocess
+    import sys
+    import tempfile
+
+    import yaml
+
+    parsed = yaml.safe_load(_read(os.path.join(WORKFLOWS, workflow)))
+    steps = [st for st in parsed["jobs"]["publish"]["steps"] if st.get("id") == "prep_release"]
+    assert steps, f"{workflow} has no prep_release step"
+    run = steps[0]["run"]
+    marker = 'python -c "'
+    assert marker in run, "release body must be a python -c program"
+    code = run.split(marker, 1)[1].rsplit('"', 1)[0]
+
+    # No double quote may appear inside the Python program at all. Paired
+    # quotes can look harmless in isolation but still flip shell quoting state
+    # mid-script, which corrupts everything between them.
+    offenders = [
+        (i, line.strip())
+        for i, line in enumerate(code.splitlines(), 1)
+        if '"' in line
+    ]
+    assert not offenders, (
+        f"{workflow}'s python -c block contains double quotes; the shell "
+        f"would reinterpret them: {offenders[:3]}"
+    )
+
+    # Run the literal `python -c "..."` line through bash, exactly as Actions
+    # does. A syntax error from the shell or from Python means the quoting is
+    # broken. Point python at a no-op checker so the step cannot touch a real
+    # release: it compiles the program it receives instead of running it.
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as f:
+        f.write("import sys; compile(sys.stdin.read(), '<release>', 'exec')\n")
+        checker = f.name
+    try:
+        run = run.replace("python -c ", f"{sys.executable} {checker} ", 1)
+        result = subprocess.run(["bash", "-c", run], capture_output=True, text=True)
+    finally:
+        os.unlink(checker)
+
+    assert result.returncode == 0, (
+        f"{workflow}'s release-body script does not survive shell quoting:\n"
+        f"{result.stderr}"
+    )
