@@ -182,6 +182,24 @@ The desktop client permits only manifest filenames of the form `{dataset_key}_Da
 
 The manifest and payload are trusted through HTTPS and GitHub Pages. SHA-256 checks detect payload/manifest mismatches; they do not authenticate a compromised publisher.
 
+### Warehouse preservation and deployment
+
+GitHub Actions schedules the pipeline at 10:23 and 16:41 UTC. If the warehouse shows **DELAYED**, the last successful report is over 24 hours old. Check the **Daily Dataset ETL Pipeline** run history and whether Actions is enabled. To catch up after an interruption, run the workflow on `main` with **initialize_warehouse** off and verify the new `manifest.json` timestamp and active sets. The calendar's source date and the warehouse publication time can differ.
+
+When `manifest.json` is over 24 hours old, the desktop client checks `calendar.json` for events covering the current UTC date. It saves matching codes as `scheduled_sets` for the manual picker and protects those sets during cleanup. Only `active_sets` authorizes automatic downloads. A fresh manifest clears the temporary list. A missing or invalid calendar leaves the manifest in control.
+
+Each daily run restores the existing `gh-pages` branch before updating active datasets. A network or checkout failure stops the workflow. The ETL also rejects missing or malformed manifests, unsafe dataset filenames or checksums, and manifests referencing absent historical files. A failure saving the new manifest exits the process with an error, preventing deployment. ETL runs share a concurrency group so simultaneous runs cannot overwrite each other's warehouse snapshots.
+
+For a repository's first deployment, manually dispatch **Daily Dataset ETL Pipeline** with **initialize_warehouse** enabled. This only permits initialization after Git confirms that `gh-pages` does not exist; an existing branch must still restore successfully. Normal scheduled runs cannot initialize a replacement warehouse.
+
+### Client download checks
+
+The hosted `datasets` map retains historical files; it is not the automatic download list. The client requires an `active_sets` array and downloads only dataset keys whose exact set identifier (before the final format and user-group segments) appears in that array. This includes all hosted formats and user groups for each live set. Inactive local datasets and their manifest entries remain untouched. Missing or malformed active-set metadata skips sync, and an empty array downloads nothing. The publisher writes an empty `active_sets` array when no scheduled events are active while preserving the historical warehouse. Manual historical downloads remain available in Datasets.
+
+The desktop client permits only manifest filenames of the form `{dataset_key}_Data.json.gz`, with letters, digits, spaces, underscores and hyphens in the key. Destinations must resolve inside Sets, including existing symbolic links. It streams at most 32 MiB of compressed content, verifies SHA-256 over those compressed bytes, and decompresses at most 256 MiB. JSON metadata, date ranges and every card's archetype structure are validated before the cached dataset is atomically replaced. The local manifest is also written atomically. Rejected updates leave the prior dataset and its manifest entry intact and do not block independent valid datasets.
+
+The manifest and payload are trusted through HTTPS and GitHub Pages. SHA-256 checks detect payload/manifest mismatches; they do not authenticate a compromised publisher.
+
 To run the ETL pipeline locally for testing:
 
 1. Ensure your dependencies are installed via `poetry install`.

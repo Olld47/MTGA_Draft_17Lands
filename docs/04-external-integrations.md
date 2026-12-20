@@ -50,6 +50,8 @@ produce — the client never scrapes 17Lands directly in normal operation.
 The application relies on 17Lands for win-rate data. When a cloud dataset is
 missing or incomplete, `src/seventeenlands.py` fetches directly as a fallback.
 
+Dominaria's [Scryfall set record](https://api.scryfall.com/sets/dom) uses `dar` for `arena_code` and `dom` for `code`. The scanner preserves the raw Arena event name and maps an exact `DAR` section to `DOM` for dataset selection. The same mapping applies to restored drafts, local unrated cards and searches in the set picker. 17Lands requests and dataset filenames use `DOM`.
+
 ### A. Card Ratings Endpoint
 
 - **URL:** `https://www.17lands.com/api/card_data`

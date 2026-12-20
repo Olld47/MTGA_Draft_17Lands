@@ -157,3 +157,9 @@ def test_save_calendar_writes_the_published_schedule(output_dir):
     written = Path(config.OUTPUT_DIR) / "calendar.json"
     assert written.exists()
     assert json.loads(written.read_text(encoding="utf-8")) == calendar
+
+def test_generated_calendar_survives_web_asset_deployment(output_dir):
+    calendar = {"as_of": "2026-10-05", "source_url": "https://mtgpile.com/", "events": []}
+    save_calendar(calendar)
+    deploy_web_assets()
+    assert json.loads((output_dir / "calendar.json").read_text()) == calendar

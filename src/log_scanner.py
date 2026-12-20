@@ -398,7 +398,11 @@ class ArenaScanner:
         event_label = ""
         event_set = []
         number_of_players = 8
-        event_sections = event_name.split("_")
+        # Arena logs call Dominaria "DAR" while the datasets use "DOM".
+        event_sections = [
+            constants.ARENA_SET_ALIASES.get(section.upper(), section)
+            for section in event_name.split("_")
+        ]
 
         # Prefer the complete format over an embedded shorter name:
         # PickTwoTradDraft/TradDraft, PickTwoQuickDraft/QuickDraft and

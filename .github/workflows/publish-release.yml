@@ -18,8 +18,7 @@ name: Build & Publish Release
 
 on:
   # Publish on a version tag, not on every push to main. A merge no longer
-  # implies a release; tagging is the deliberate act that cuts one. workflow_dispatch
-  # stays for re-running a failed publish against an existing tag.
+  # implies a release; tagging is the deliberate act that cuts one.
   push:
     # A pre-release is tagged pre-v<version>. It does not start with "v", so
     # this pattern and publish-pre-release.yml's "pre-v*" can never overlap.
@@ -28,6 +27,8 @@ on:
   # workflow_dispatch stays for re-running a failed publish against an
   # existing tag. It takes no inputs: the tag comes from the checkout, and a
   # manual run publishes on the same terms as a tagged one.
+  # workflow_dispatch stays for re-running a failed publish against an
+  # existing tag. It takes no inputs: the tag comes from the checkout.
   workflow_dispatch:
 
 permissions:

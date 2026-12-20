@@ -104,3 +104,15 @@ def test_run_pipeline_no_events(
     mock_save_report.assert_called_once()
     mock_save_calendar.assert_called_once_with(mock_fetch_calendar.return_value)
     mock_deploy.assert_called_once()
+
+
+@patch("server.main.fetch_event_calendar", side_effect=RuntimeError("Schedule unavailable"))
+@patch("server.main.save_report")
+@patch("server.main.save_calendar")
+@patch("server.main.save_dataset")
+def test_run_pipeline_stops_on_schedule_failure(mock_dataset, mock_calendar, mock_report, mock_fetch):
+    with pytest.raises(RuntimeError, match="Schedule unavailable"):
+        run_pipeline()
+    mock_dataset.assert_not_called()
+    mock_calendar.assert_not_called()
+    mock_report.assert_called_once()

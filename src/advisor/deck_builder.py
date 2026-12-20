@@ -643,6 +643,30 @@ def score_build(deck, colors, pool_size, metrics, splash=(), tier_data=None):
     )
 
 
+def active_deck_colors(pips):
+    """The colors a deck's spells ask for, most pips first."""
+    return sorted((c for c, n in pips.items() if n > 0), key=lambda c: -pips[c])
+
+
+def score_build(deck, colors, pool_size, metrics, splash=(), tier_data=None):
+    """A built deck's (score, breakdown), as Suggest Deck ranks its decks.
+
+    colors are the colors the deck was built in and splash the ones among them
+    that are a splash. The rest are its main colors; any other color its spells
+    need is a splash too."""
+    spells = [c for c in deck if "Land" not in c.get("types", [])]
+    active = active_deck_colors(mana_color_demand(spells, colors))
+    main = [c for c in colors if c not in splash]
+    return calculate_holistic_score(
+        deck,
+        active,
+        pool_size,
+        metrics,
+        tier_data,
+        splash_colors=[c for c in active if c not in main],
+    )
+
+
 def clear_deck_cache():
     _DEFAULT_PLANNER.clear_cache()
 

@@ -190,3 +190,13 @@ def test_sync_dataset_emits_loading_status_message(orchestrator):
     msgs = list(orchestrator.update_queue.queue)
     assert StatusMessage(text="Loading OTJ Dataset...") in msgs
     assert all(not isinstance(m, dict) for m in msgs)
+
+
+def test_resolution_refresh_runs_when_log_is_unchanged(orchestrator):
+    orchestrator._file_has_changed = MagicMock(return_value=False)
+    orchestrator._stop_event.is_set = MagicMock(side_effect=[False, True])
+    orchestrator.scanner.set_data.start_resolution.side_effect = lambda callback: callback()
+    with patch("src.orchestrator.time.sleep"):
+        orchestrator.run()
+    orchestrator.scanner.draft_data_search.assert_not_called()
+    assert isinstance(orchestrator.update_queue.get_nowait(), RefreshMessage)
