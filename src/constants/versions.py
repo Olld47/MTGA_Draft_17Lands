@@ -8,7 +8,7 @@ Keep the assignment shapes stable (test_constants_package pins them).
 
 APPLICATION_VERSION = "4.36"
 OLD_APPLICATION_VERSION = "4.17"
-PREVIOUS_APPLICATION_VERSION = "0418"
+PREVIOUS_APPLICATION_VERSION = "0435"
 
 __all__ = [
     "APPLICATION_VERSION",

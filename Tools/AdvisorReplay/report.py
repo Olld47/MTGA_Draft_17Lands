@@ -376,9 +376,12 @@ def main(argv=None):
     parser.add_argument("results", nargs="+", help="replay.py results, base and head")
     args = parser.parse_args(argv)
     runs = load(args.results)
-    if not runs["base"] or any(
+    # load() already intersects drafts and trims to shared picks, so a
+    # non-empty pick list on both sides is the shared-scored-pick contract.
+    if not runs["base"] or not runs["head"] or any(
         not any(draft["picks"] for draft in drafts.values())
-        for drafts in runs["base"].values()
+        for label in LABELS
+        for drafts in runs[label].values()
     ):
         parser.error("each set needs at least one scored pick shared by base and head")
     print(report(runs))

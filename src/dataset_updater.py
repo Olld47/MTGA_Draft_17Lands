@@ -283,7 +283,17 @@ class DatasetUpdater:
                 local_manifest["scheduled_sets"] = scheduled
             else:
                 local_manifest.pop("scheduled_sets", None)
-            self.save_local_manifest(local_manifest)
+            # Re-read before saving: another app process may have finished a
+            # sync while we were downloading. Keep its newer dataset metadata
+            # and only replace the fields this sync actually decided.
+            current = self.get_local_manifest()
+            current["datasets"] = local_manifest["datasets"]
+            current["active_sets"] = local_manifest.get("active_sets", [])
+            if scheduled:
+                current["scheduled_sets"] = scheduled
+            else:
+                current.pop("scheduled_sets", None)
+            self.save_local_manifest(current)
             if failures:
                 progress_callback(
                     f"Skipped {failures} dataset update(s). Kept cached data."
