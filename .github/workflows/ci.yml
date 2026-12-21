@@ -39,7 +39,7 @@ jobs:
         os: ${{ fromJSON((github.event_name == 'schedule' || inputs.full_matrix) && '["ubuntu-latest", "macos-26", "windows-latest"]' || '["ubuntu-latest"]') }}
         python-version: ${{ fromJSON((github.event_name == 'schedule' || inputs.full_matrix) && '["3.12", "3.13", "3.14"]' || '["3.12"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
       - name: Select preinstalled Python on local macOS runner
         if: runner.os == 'macOS' && runner.environment == 'self-hosted'
         shell: bash
@@ -91,8 +91,8 @@ jobs:
       run:
         working-directory: Tools/TierScraper17Lands
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.0.0
         with:
           node-version: "24"
           cache: npm
@@ -103,11 +103,14 @@ jobs:
         run: npm test -- --runInBand
       - name: Audit JavaScript dependencies
         if: github.event_name == 'schedule' || inputs.full_matrix
-        # Only runtime dependencies can fail a release. The scraper's only
-        # packages are jest and jsdom, test tooling that never ships, and their
-        # advisories (glob, minimatch, deepmerge) have no fix short of jest 25.
+        # Only runtime dependencies can fail a release. The scraper has no
+        # runtime dependencies; jest and jsdom are test tooling that never
+        # ships, so their advisories cannot reach users.
         run: npm audit --omit=dev --audit-level=moderate
       - name: Report dev dependency advisories
         if: github.event_name == 'schedule' || inputs.full_matrix
         continue-on-error: true
+        # Advisory only. The remaining moderate findings are in jest's glob /
+        # minimatch chain; npm offers no fix that does not downgrade the whole
+        # toolchain, and those packages never ship in the released app.
         run: npm audit --audit-level=moderate
