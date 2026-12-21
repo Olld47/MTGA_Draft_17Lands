@@ -1,9 +1,9 @@
 ===================== RELEASE NOTES 1.0.8 =====================
 ### Highlights
 
-#### 合并上游 4.24–4.35：评分规则按实证数据重构
+#### 合并上游 4.24–4.36：评分规则按实证数据重构
 
-本次合并同步上游 289 个提交，核心是把顾问引擎与套牌评分里那些"凭直觉"的启发式规则，换成在真实对局数据上验证过的模型。上游用约 91.5 万场 Premier Draft、20 个系列的数据重新拟合，逐条检验每条规则的边际贡献，移除无法被数据支持的条目。
+本次合并同步上游 303 个提交（4.35 与 4.36 两个版本），核心是把顾问引擎与套牌评分里那些"凭直觉"的启发式规则，换成在真实对局数据上验证过的模型。上游用约 91.5 万场 Premier Draft、20 个系列的数据重新拟合，逐条检验每条规则的边际贡献，移除无法被数据支持的条目。
 
 **抓牌建议（Advisor）**
 - Pack 1 不再对异色或异色多色牌施加惩罚；对色权重与在途奖励仍然生效，Pack 2/3 的可施放与溅色规则不变。
@@ -12,6 +12,8 @@
 - 对色胜率不再按对局数向总胜率收缩：1000 场以下也全量计入，仅要求正对色率至少 10 个样本，否则回退总胜率。
 - 移除无法触发的 Synergy 规则，并清理未使用的引擎常量。
 - 在途奖励恒为 1.1x，不再在 Pack 3 池子较短时升到 1.3x。
+- **牌组价值（Deck Value）正式生效**：抓牌建议现在会计入一张牌对"当前牌池能组出的最佳套牌"的提升；变化达 5 分以上时会在理由中说明。此前该功能因缺失类变量而在异常捕获中被静默跳过，实际从未影响评分。
+- 基本地与双色异色牌（不可施放）保持原始分数，牌组价值不会把它们重新抬升；牌堆副本数或评分变化后会重新计算。
 
 **套牌评分（Deck Score）**
 - 候选套牌改用卡牌**整体胜率**评分（缺失时回退），不再重复奖励色对强度。
@@ -33,6 +35,8 @@
 - 赛程来源改为 [MTGpile 的 Arena 赛事表](https://mtgpile.com/api/v1/events/arena/all.json)，每次运行实时抓取并按 Wizards 公布的赛程解析出活跃系列与赛制。
 - 数据集管理器的 SET 选择器改为可搜索下拉框：输入部分名称后选择结果或按回车提交唯一匹配，活跃系列置顶，未知或有歧义时回到上一个有效选择。
 - 新增 **Delete Dataset** / **Clear Inactive Datasets** / **Restore Deleted Datasets**：删除或清理的数据集不会在下次自动同步时被重新拉回，需要时可恢复。
+- **Dominaria 别名**：`DAR` 与 `DOM` 均识别为同一系列；轮抓记录与恢复的牌池状态会统一归一为 `DOM`，避免配额匹配不到数据集。
+- 当 manifest 发布延迟超过一天时，仓库会标记延迟，数据集页会查阅日历手动选择当前系列（日历只用于引导手动选择，绝不授权额外自动下载）；日历月份导航在 31 号也能正确前进/后退。
 - 17Lands 请求全部迁移到 `www.17lands.com`（`api.17lands.com` 已于 2026-11-07 下线，全路径 404）。
 
 #### 修复
@@ -45,6 +49,9 @@
 #### 开发与工具
 
 - 新增 `Tools/AdvisorReplay` 与 `Tools/DeckScoreFit`：离线复现、拟合与验证评分规则的工具链，附回归测试与专用 workflow。
+- AdvisorReplay 默认采样改为每系列 100 场（原 3000 场，因牌组价值计算每 pick 约半秒）；手动复现同样默认 100 场，缺失任一侧的对比会直接失败，上传步骤在无结果时报错。
+- 官网 release 渲染与日历页的测试注入真实 i18n.js，新增 pipelineStatus 延迟判定（超过一天的 SUCCESS 标记为 DELAYED）与 31 号跨月导航回归测试。
+- 升级 `filelock` 至 4.3.3；`npm audit fix` 修复 cross-spawn（critical）、ws（high）、semver（moderate）等依赖漏洞，剩余 18 个 moderate 均为 jest 工具链的开发期依赖（无可用修复版本，不进入发布包）。
 - 新增 `data.17landscapes.com` 公共转储下载支持，用于离线复现。
 - 数据集 manifest 与下载地址、桌面版本更新检查迁移到新仓库（Olld47）。
 - 发布流程改为**推送 `v*` tag 触发**，并在 tag 与 `tauri.conf.json` 版本不一致时失败。
@@ -59,9 +66,9 @@
 
 ### English
 
-#### Merge of upstream 4.24–4.35: scoring rules rebuilt on measured data
+#### Merge of upstream 4.24–4.36: scoring rules rebuilt on measured data
 
-This merge brings in 289 upstream commits. The core change replaces advisor and deck-score heuristics with models fitted on real games — about 915,000 Premier Draft decks across twenty sets — dropping every rule the data could not support.
+This merge brings in 303 upstream commits (releases 4.35 and 4.36). The core change replaces advisor and deck-score heuristics with models fitted on real games — about 915,000 Premier Draft decks across twenty sets — dropping every rule the data could not support.
 
 **Pick advice (Advisor)**
 - Pack 1 no longer penalizes off-color or off-color gold cards; pair weighting and the on-lane bonus still apply, and Pack 2/3 castability and splash rules are unchanged.
@@ -70,6 +77,8 @@ This merge brings in 289 upstream commits. The core change replaces advisor and 
 - Pair win rates count in full instead of being shrunk toward the overall rate below 1,000 games; a positive pair rate still needs at least 10 samples, otherwise the overall rate is used.
 - Removed the Synergy rule, which could not fire, and dropped unused engine constants.
 - The on-lane bonus is now always 1.1x instead of rising to 1.3x for a short Pack 3 pool.
+- **Deck value is now live**: live picks account for how much a card improves the best deck the current pool can build, with a reason added when the change is five points or more. The feature previously never fired because missing class variables swallowed the calculation in an exception handler.
+- Basic lands and uncastable double-pip spells keep their original scores; the deck value cannot promote them. The calculation refreshes when copy counts or ratings change.
 
 **Deck score**
 - Candidate builds are scored from spells' overall win rates, with a fallback when overall data is missing, rather than rewarding a color pair's strength again.
@@ -90,6 +99,8 @@ This merge brings in 289 upstream commits. The core change replaces advisor and 
 - The active-set schedule now comes from [MTGpile's Arena event feed](https://mtgpile.com/api/v1/events/arena/all.json), fetched live each run and resolved against Wizards' published schedule.
 - The Datasets SET picker is searchable: type part of a name and select a result or press Enter for a unique match; active sets stay first and unknown or ambiguous input reverts to the last valid selection.
 - Added **Delete Dataset** / **Clear Inactive Datasets** / **Restore Deleted Datasets**, so removed datasets are not silently restored by the next automatic sync.
+- **Dominaria aliases**: `DAR` and `DOM` are treated as the same set; detected events and restored draft state are normalized to `DOM` so set matching does not miss.
+- When publication is over a day late, the warehouse flags the delay and Datasets checks the calendar for current sets (the calendar guides manual selection only, never extra downloads); month navigation now works from the 31st.
 - All 17Lands requests moved to `www.17lands.com`; `api.17lands.com` went dark on 2026-11-07 and returns 404 on every path.
 
 **Fixes**
@@ -100,6 +111,9 @@ This merge brings in 289 upstream commits. The core change replaces advisor and 
 
 **Development**
 - Added `Tools/AdvisorReplay` and `Tools/DeckScoreFit`: offline replay, fitting and validation tooling with regression tests and dedicated workflows.
+- AdvisorReplay now samples 100 drafts per set by default (down from 3000, since deck value takes about half a second per pick); manual replays use the same default, incomplete comparisons fail the report, and the upload step errors when no results exist.
+- The release-rendering and calendar JS tests inject the real i18n.js; added pipelineStatus delay classification (a SUCCESS older than a day is DELAYED) and a 31st-to-next-month navigation regression test.
+- Upgraded `filelock` to 4.3.3; `npm audit fix` cleared cross-spawn (critical), ws (high) and semver (moderate). The 18 remaining moderate advisories are jest dev-only tooling with no fix available and never ship in the app.
 - Added support for downloading public 17Lands dumps from `data.17landscapes.com`.
 - Dataset manifest, download URLs and the desktop update check moved to the new Olld47 repository.
 - Releases are now cut by pushing a `v*` tag, and the run fails when the tag disagrees with `tauri.conf.json`.
