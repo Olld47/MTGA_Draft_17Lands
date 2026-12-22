@@ -1,5 +1,9 @@
 """Set metadata: types, source lists, selection options, offsets."""
 
+# MTGA logs name Dominaria "DAR" while 17Lands/datasets use "DOM". Apply this
+# wherever a set code comes from Arena log text.
+ARENA_SET_ALIASES = {"DAR": "DOM"}
+
 SET_FILE_SUFFIX = "Data.json"
 
 SET_TYPE_EXPANSION = "expansion"
@@ -34,6 +38,7 @@ SUPPORTED_SET_TYPES = [
 ]
 
 __all__ = [
+    "ARENA_SET_ALIASES",
     "SET_FILE_SUFFIX",
     "SET_TYPE_EXPANSION",
     "SET_TYPE_ALCHEMY",

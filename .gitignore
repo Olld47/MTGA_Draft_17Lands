@@ -204,6 +204,9 @@ AGENTS.md
 # OMP
 .omp/
 
+# Project-local agent skills (installed locally, not tracked)
+.agents/skills/
+
 # Local Superpowers plans, specs, and working files
 superpowers/
 .superpowers/

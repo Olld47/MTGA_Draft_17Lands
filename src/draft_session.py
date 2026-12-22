@@ -118,7 +118,11 @@ class DraftSession:
                     self.draft_type = constants.LIMITED_TYPES_DICT.get(
                         self.draft_type, constants.LIMITED_TYPE_UNKNOWN
                     )
-                self.draft_sets = state.get("draft_sets", [])
+                # Arena logs call Dominaria "DAR"; datasets use "DOM".
+                self.draft_sets = [
+                    constants.ARENA_SET_ALIASES.get(code, code)
+                    for code in (state.get("draft_sets") or [])
+                ]
                 self.draft_label = state.get("draft_label", "")
                 self.event_string = state.get("event_string", "")
                 self.current_draft_id = state.get("current_draft_id", "")

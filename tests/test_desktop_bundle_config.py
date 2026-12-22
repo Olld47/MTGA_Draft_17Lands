@@ -666,20 +666,15 @@ def test_release_body_script_survives_shell_double_quoting(workflow):
         f"would reinterpret them: {offenders[:3]}"
     )
 
-    # Run the literal `python -c "..."` line through bash, exactly as Actions
-    # does. A syntax error from the shell or from Python means the quoting is
-    # broken. Point python at a no-op checker so the step cannot touch a real
-    # release: it compiles the program it receives instead of running it.
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as f:
-        f.write("import sys; compile(sys.stdin.read(), '<release>', 'exec')\n")
-        checker = f.name
-    try:
-        run = run.replace("python -c ", f"{sys.executable} {checker} ", 1)
-        result = subprocess.run(["bash", "-c", run], capture_output=True, text=True)
-    finally:
-        os.unlink(checker)
+    # Expand the double-quoted argument the way the Actions shell does, then
+    # compile what Python would receive. shlex(posix=True) is cross-platform:
+    # CI runs this guard on Windows too, where an external bash is Git Bash
+    # with different path/argument rules.
+    import shlex
 
-    assert result.returncode == 0, (
-        f"{workflow}'s release-body script does not survive shell quoting:\n"
-        f"{result.stderr}"
+    args = shlex.split(run, posix=True)
+    assert args[0] == "python" and args[1] == "-c", (
+        f"{workflow}'s prep_release step is not a python -c invocation"
     )
+    expanded = args[2]
+    compile(expanded, f"<{workflow}>", "exec")

@@ -66,7 +66,11 @@ this measure does not reproduce the live suggestion candidate set or ordering.
 
 The **Advisor replay** workflow runs on pull requests that change
 `src/advisor/` or this folder, comparing the pull request with its base. It
-takes about 15 minutes, and the report is on the run's summary page.
+replays 100 drafts per set, and the report is on the run's summary page. The
+count is low so that a slow advisor still finishes in the hour each set's job
+gets: at 0.4 seconds a pick, which is what weighing each card's value to the
+deck costs, the run takes about 35 minutes. A failed or timed-out set fails
+the report. Each set must have at least one pick scored by both advisors.
 
 To run it by hand: Actions → Advisor replay → Run workflow. Pick the branch to
 test, and set:
@@ -74,7 +78,9 @@ test, and set:
 - `base`: the branch, tag or commit to compare with (default `main`);
 - `sets`: a JSON list of set codes, for example `["FRA", "TDM"]`; empty means
   all ten;
-- `drafts`: drafts per set (default 3000);
+- `drafts`: drafts per set (default 100). Each set's job stops after 60
+  minutes (180 with `holdout` or `simulate`). Start with fewer drafts when
+  combining both options.
 - `salt`: any text, to sample different drafts. Use a new salt to confirm a
   result on drafts it wasn't tuned on;
 - `holdout`: also replay on ratings rebuilt from the set's game data, once with

@@ -93,6 +93,7 @@ def save_report(report_data: dict):
 def deploy_web_assets():
     """Copies static HTML/CSS/JS beside the generated MTGpile calendar."""
     ensure_output_dir()
+    filepath = os.path.join(config.OUTPUT_DIR, "calendar.json")
 
     template_dir = os.path.join(os.path.dirname(__file__), "templates")
 
