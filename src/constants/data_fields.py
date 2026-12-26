@@ -19,6 +19,9 @@ DATA_FIELD_17LANDS_IMAGE = "url"
 DATA_FIELD_17LANDS_IMAGE_BACK = "url_back"
 
 DATA_FIELD_GIHWR = "gihwr"
+# The advisor's estimate for a card 17Lands shows no win rate for yet. Not a
+# 17Lands number: read it with card_utils.overall_win_rate, never display it.
+DATA_FIELD_GIHWR_ESTIMATE = "gihwr_estimate"
 DATA_FIELD_OHWR = "ohwr"
 DATA_FIELD_GPWR = "gpwr"
 DATA_FIELD_ALSA = "alsa"
@@ -243,6 +246,7 @@ __all__ = [
     "DATA_FIELD_17LANDS_IMAGE",
     "DATA_FIELD_17LANDS_IMAGE_BACK",
     "DATA_FIELD_GIHWR",
+    "DATA_FIELD_GIHWR_ESTIMATE",
     "DATA_FIELD_OHWR",
     "DATA_FIELD_GPWR",
     "DATA_FIELD_ALSA",

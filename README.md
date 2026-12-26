@@ -233,6 +233,20 @@ Manual downloads reject malformed 17Lands card fields before caching them. Unusa
 
 Downloaded datasets are written to a temporary file and checked before replacing an existing file. If saving fails, the app reports an error, preserves the previous dataset file, and keeps the active dataset selection. Check available disk space and write access to the Sets folder before retrying.
 
+### Dataset Sync Rejections
+
+Automatic sync downloads only sets listed as live in the server manifest's `active_sets`. Hosted historical sets remain available through manual downloads, and existing local historical datasets are retained without automatic refresh. An empty live-set list downloads nothing; missing or malformed live-set metadata skips sync instead of downloading the archive.
+
+If a draft starts before its dataset is available, open **Datasets**, enter the set code, press Enter, and choose the event format. For Dominaria, enter `DAR` or `DOM` and select **PremierDraft** for a Premier Draft. Dominaria United uses `DMU`. When the warehouse is over a day behind, the picker uses the announced calendar to show current sets first. You can download them manually while automatic updates catch up.
+
+If a dataset update fails its checksum, size, or structure checks, the app keeps its cached copy. Retry the sync when the publisher has corrected the file. If the detected event has no matching dataset, use the Datasets tab to download that set and format. Debug logs contain the rejection reason.
+
+### Manual Dataset Download Failures
+
+Manual downloads reject malformed 17Lands card fields before caching them. Unusable raw caches are fetched again automatically; missing or null statistics remain supported. If the server response is invalid, retry later and check the debug log for the affected field.
+
+Downloaded datasets are written to a temporary file and checked before replacing an existing file. If saving fails, the app reports an error, preserves the previous dataset file, and keeps the active dataset selection. Check available disk space and write access to the Sets folder before retrying.
+
 ---
 
 ## Development & Documentation
@@ -290,6 +304,10 @@ VIRTUAL_ENV=$PWD/.venv npm run tauri dev
 The repository has two test suites.
 
 Python (root — `tests/` mirrors `src/`), using `pytest` with `pytest-cov`:
+
+Pytest sets `MTGA_DRAFT_TOOL_CONFIG_DIR` to a temporary directory before importing
+the app. This keeps test preferences separate from both the checkout's `config.json`
+and the installed app's settings. Scanner tests also use a temporary draft state file.
 
 ```bash
 poetry run pytest tests/

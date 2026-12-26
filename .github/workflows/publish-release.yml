@@ -30,6 +30,15 @@ on:
   # workflow_dispatch stays for re-running a failed publish against an
   # existing tag. It takes no inputs: the tag comes from the checkout.
   workflow_dispatch:
+    inputs:
+      local_macos:
+        description: Use a self-hosted macOS ARM64 runner labeled mtga-release
+        type: boolean
+        default: false
+      publish:
+        description: Publish after validation (leave disabled to check a release branch)
+        type: boolean
+        default: false
 
 permissions:
   contents: read

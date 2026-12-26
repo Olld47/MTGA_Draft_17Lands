@@ -101,7 +101,7 @@ The app parses Scryfall community tags to understand a card's functional role. T
 
 ---
 
-## 8. True Bomb Detection (IWD Injection)
+## 8. Power Bonus
 
 - **Logic:** A card is tagged as a **TRUE BOMB** only if its Z-Score is above `ENGINE_PARAMS.bomb.iwd_bomb_z` AND its **Improvement When Drawn (IWD)** is above `ENGINE_PARAMS.targets.iwd_premium_threshold`%. TRUE BOMBs then multiply their power bonus by `ENGINE_PARAMS.bomb.iwd_mult`, where the raw power bonus itself scales as Z × `ENGINE_PARAMS.bomb.power_bonus_scale` once Z clears `ENGINE_PARAMS.bomb.power_bonus_min_z`.
 - **Effect:** Distinguishes between "Great Filler" and "Game-Warping Power." These cards receive a power bonus that overrides the Sliding Commitment Curve, allowing for late-draft splashes (`ENGINE_PARAMS.targets.bomb_z_score` marks the elite threshold for both TRUE BOMB and the splash rules below).

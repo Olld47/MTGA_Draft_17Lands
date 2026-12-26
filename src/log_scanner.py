@@ -41,9 +41,34 @@ if not os.path.exists(constants.DRAFT_LOG_FOLDER):
 
 LOG_TYPE_DRAFT = "draftLog"
 
+# Account inventory that Arena attaches to draft messages. The scanner never reads it.
+INVENTORY_KEYS = ("DTO_InventoryInfo", "InventoryInfo")
+
 logger = create_logger()
 
 _dataset_selector = DatasetSelector()
+
+
+def strip_inventory(line: str) -> str:
+    """Remove the account inventory from a log line, leaving other lines unchanged."""
+    if not any(f'"{key}"' in line for key in INVENTORY_KEYS):
+        return line
+
+    json_start = line.find("{")
+    if json_start == -1:
+        return line
+
+    try:
+        data = json.loads(line[json_start:])
+    except json.JSONDecodeError as error:
+        logger.warning("Draft log line kept its inventory, invalid JSON: %s", error)
+        return line
+
+    for key in INVENTORY_KEYS:
+        data.pop(key, None)
+
+    # Compact like Arena's own output: the scanner searches for '"CardPool":['
+    return line[:json_start] + json.dumps(data, separators=(",", ":"))
 
 
 class Source(Enum):
@@ -213,6 +238,11 @@ class ArenaScanner:
             )
         if was_active:
             logger.info("Draft completed; cleared active state")
+
+    def _write_draft_log(self, line):
+        """Record a log line in the draft log, without the account inventory."""
+        if self.draft_log.isEnabledFor(logging.INFO):
+            self.draft_log.info("%s", strip_inventory(line.strip()))
 
     def draft_start_search(self):
         """Search for the string that represents the start of a draft"""
@@ -502,7 +532,7 @@ class ArenaScanner:
 
                     start_idx = detect_string(line, search_strings)
                     if start_idx != -1:
-                        self.draft_log.info(line.strip())
+                        self._write_draft_log(line)
                         # Ensure we grab the start of the valid JSON dictionary
                         json_start = line.find("{")
                         if json_start != -1:
