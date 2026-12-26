@@ -1,4 +1,68 @@
-===================== RELEASE NOTES 1.0.8 =================================== RELEASE NOTES 4.36 =====================
+===================== RELEASE NOTES 1.0.9 =====================
+### Highlights
+
+#### 合并上游 4.37–4.39：评分进一步收敛与早期胜率估算
+
+本次合并同步上游 4.37、4.38、4.39 三个版本（378 个提交），延续 1.0.8 基于真实对局数据重构评分的方向。桌面端仍为唯一客户端（Tauri），旧 tkinter 界面与打包链保持移除。
+
+**抓牌建议（Advisor）**
+- **早期胜率估算**：17Lands 在卡牌达到 500 场在手样本前不显示胜率，新系列前期大量卡牌无数据。现在根据平均抓位估算胜率并存入独立字段 `gihwr_estimate`，不覆盖 17Lands 的 `gihwr`；顾问用它参与评分并在理由中注明"Win rate estimated from average pick"，表格仍只显示 17Lands 的真实数值。
+- 一旦确定主色对，抓牌按该色对胜率全量加权（至少 10 个样本），不再按对局数向总胜率收缩。
+- Pack 2 起异色牌只用单一惩罚；双色异色法术力在调色不足时仍受更重惩罚。
+- 移除独立的生物、解牌、调色、二费与高 IWD 奖励；每 pick 构建的候选套牌更少。
+- 牌组价值（Deck Value）继续生效：一张牌对当前牌池最佳套牌的提升达 5 分以上时会在理由中说明，基本地与不可施放的异色牌不受影响。
+
+**套牌构建与模拟器**
+- **模拟器重写**：读取地牌异能与进场横置（tap lands）、追踪 fetch 地的合法目标与每回合法术力预算，更准确地估计早期可施放性。
+- Auto-Optimize 重复执行有提升的换牌直至无改进（稳定打破平局）；Safe Core 按 Power 排序，评分更高的溅色套牌可排第一。
+- Sealed Studio 保留曲线构建路径。
+
+**数据集与更新**
+- 若 17Lands 或 Scryfall 返回不完整的系列列表，应用保留上一次完好的列表并在下次启动时重试；成功刷新会补齐缺失日期与赛制，同时保留自定义系列映射。
+- 更新检查改为从 GitHub release tag 读取版本，并按当前操作系统识别对应资产，不再依赖资产排列顺序。
+
+**开发与修复**
+- 新增 `Tools/Experiments`：离线对比不同抓牌策略与套牌构建器的实验工具链及回归测试。
+- 草稿日志写入剔除账号库存信息；log scanner 的状态恢复与 Dominaria 别名（DAR→DOM）保持可用。
+- 修复合并后遗留的重复函数定义、失效的发布条件与冲突标记；`publish-release.yml` 与 `publish-pre-release.yml` 继续以 `v*` / `pre-v*` tag 互斥触发，均复用已验证的构建 workflow。
+- 桌面版本升至 1.0.9（tauri.conf.json 为唯一版本来源）。
+
+### 说明 | Notes
+
+- 本分支使用 Tauri 桌面端（`desktop/`）；上游 4.x 与本仓库桌面版 1.x 是独立版本序列，完整上游历史保留在下方以供追溯。
+
+### English
+
+#### Merge of upstream 4.37–4.39: scoring converges further, early win-rate estimates
+
+This release merges upstream 4.37, 4.38 and 4.39 (378 commits), continuing the measured-data scoring rebuild from 1.0.8. The Tauri desktop remains the only client; the tkinter UI and its packaging chain stay removed.
+
+**Pick advice (Advisor)**
+- **Early win-rate estimates**: 17Lands hides a card's win rate until it has 500 games in hand, so most cards in a new set have none. An estimate from the card's average pick is now stored in its own field (`gihwr_estimate`), never overwriting `gihwr`. The advisor scores with it and adds "Win rate estimated from average pick" to the card's reasons; tables still show only 17Lands' own numbers.
+- Once a leading color pair is established, picks use the card's full win rate in that pair (at least 10 samples) rather than shrinking it toward the overall rate by game count.
+- From pack two, off-color cards get a single penalty; spells with two or more off-color mana symbols still get a steeper penalty when fixing is scarce.
+- Removed the separate bonuses for creatures, removal, fixing, two-drops and high IWD; fewer candidate decks are built per pick.
+- Deck value stays live: a reason is added when a card's change to the pool's best deck is five points or more; basic lands and uncastable off-color spells keep their original scores.
+
+**Deck building and simulator**
+- **Simulator rewritten** to read land abilities and tapped lands, track fetch targets and per-turn mana budgets for more accurate early-turn castability.
+- Auto-Optimize repeats improving swaps until none help, with stable tie-breaking; Safe Core stays in Power order, so a higher-scoring splash deck can appear first.
+- Sealed Studio keeps its curve build.
+
+**Datasets and updates**
+- If 17Lands or Scryfall returns an incomplete set list, the app keeps the last good list and retries at the next start; a successful refresh fills in missing dates and formats while preserving custom set mappings.
+- The update check reads the version from the GitHub release tag and identifies the download for the current OS regardless of asset order.
+
+**Development and fixes**
+- Added `Tools/Experiments`: an offline toolkit for comparing draft policies and deck builders, with regression tests.
+- Draft logs omit account inventory; log-scanner state recovery and Dominaria aliases (DAR→DOM) remain in place.
+- Fixed merge leftovers (duplicate definitions, a stale release condition, conflict markers). `publish-release.yml` and `publish-pre-release.yml` stay mutually exclusive on `v*` / `pre-v*` tags and call the validated build workflows.
+- Desktop version bumped to 1.0.9 (`tauri.conf.json` is the single source).
+
+**Notes**
+- This branch ships the Tauri desktop app (`desktop/`). Upstream 4.x and this repo's desktop series 1.x are independent; the full upstream history is kept below for traceability.
+
+===================== RELEASE NOTES 4.36 =====================
 * JamesYouL2: [Draft Advisor] Live picks now consider how much a card improves the best deck your pool can build. Changes of five points or more appear in the card's reasons (#294).
 * unrealities: [Draft Advisor] Basic lands and uncastable double-pip spells keep their original scores. Changes to copy counts or card ratings refresh the deck calculation.
 * unrealities: [Datasets] Dominaria drafts and searches accept DAR and DOM. If a detected event has no dataset, the status bar tells you which set to download (#298).
