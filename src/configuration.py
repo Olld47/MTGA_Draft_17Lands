@@ -42,15 +42,16 @@ def get_config_path():
     return os.path.join(base_path, app_name, "config.json")
 
 
-# Use local config if it exists (Development mode), otherwise use User Data
-# path. Selection is pure at import time: no directory is created and no file
-# is written until init_configuration / write_configuration run.
-# An explicit profile takes precedence over both checkout and user settings.
+# Portable mode (config.json beside the app) takes precedence over the user
+# folder, as documented in AGENTS.md. An explicit MTGA_DRAFT_TOOL_CONFIG_DIR
+# is an intentional override for isolated profiles and test runs, so it comes
+# before automatic discovery. Selection is pure at import time: no directory
+# is created and no file is written until init_configuration /
+# write_configuration run.
 _config_dir = os.environ.get("MTGA_DRAFT_TOOL_CONFIG_DIR")
 LOCAL_CONFIG = os.path.join(BASE_DIR, "config.json")
 if _config_dir:
     CONFIG_FILE = os.path.abspath(os.path.join(_config_dir, "config.json"))
-    # No makedirs here: imports must be side-effect free (see AGENTS.md).
 elif os.path.exists(LOCAL_CONFIG):
     CONFIG_FILE = LOCAL_CONFIG
 else:

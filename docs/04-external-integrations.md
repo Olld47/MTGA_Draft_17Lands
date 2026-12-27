@@ -52,7 +52,6 @@ missing or incomplete, `src/seventeenlands.py` fetches directly as a fallback.
 
 Dominaria's [Scryfall set record](https://api.scryfall.com/sets/dom) uses `dar` for `arena_code` and `dom` for `code`. The scanner preserves the raw Arena event name and maps an exact `DAR` section to `DOM` for dataset selection. The same mapping applies to restored drafts, local unrated cards and searches in the set picker. 17Lands requests and dataset filenames use `DOM`.
 
-Dominaria's [Scryfall set record](https://api.scryfall.com/sets/dom) uses `dar` for `arena_code` and `dom` for `code`. The scanner preserves the raw Arena event name and maps an exact `DAR` section to `DOM` for dataset selection. The same mapping applies to restored drafts, local unrated cards and searches in the set picker. 17Lands requests and dataset filenames use `DOM`.
 
 ### Set list
 

@@ -27,15 +27,13 @@ for tool in ("AdvisorReplay", "DeckScoreFit", "Experiments"):
 import experiment as ex  # noqa: E402
 import replay  # noqa: E402
 import simulate  # noqa: E402
+from common import read  # noqa: E402
 from ratings import DumpNames, half  # noqa: E402
 
 CAST = ("cast_t2", "cast_t3", "cast_t4", "color_screw_t3")
 HANDS = 10000
 
 
-def read(path):
-    with gzip.open(path, "rt", encoding="utf-8") as f:
-        return json.load(f)
 
 
 def write(path, data):

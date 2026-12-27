@@ -556,6 +556,8 @@ class DeckPlanner:
 
 
 _DEFAULT_PLANNER = DeckPlanner()
+# Alias for experiment tooling that swaps the deck cache in-process.
+GLOBAL_DECK_CACHE = _DEFAULT_PLANNER._cache
 
 # Module-level aliases for the planner's variant builders. The planner methods
 # are the implementation; these keep the historical names working for callers
@@ -640,17 +642,6 @@ def score_build(deck, colors, pool_size, metrics, splash=(), tier_data=None):
         tier_data,
         splash_colors=[c for c in active if c not in main],
     )
-
-
-class BuildContext(NamedTuple):
-    """Inputs to Power that cannot be recovered from a suggested deck's cards."""
-
-    colors: tuple[str, ...]
-    splash: tuple[str, ...]
-    pool_size: int
-
-    def score(self, deck, metrics):
-        return score_build(deck, self.colors, self.pool_size, metrics, splash=self.splash)
 
 
 def clear_deck_cache():

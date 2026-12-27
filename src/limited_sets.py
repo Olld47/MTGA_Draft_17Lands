@@ -17,6 +17,11 @@ from src import constants
 from src.logger import create_logger
 from src.constants import APPLICATION_VERSION, BASE_DIR
 
+
+# Alchemy sets use codes like Y26MON (year + three letters).
+def _is_alchemy_set_code(code: str) -> bool:
+    return re.match(r"^Y\d{2}[A-Za-z]{3}$", code) is not None
+
 logger = create_logger()
 
 LIMITED_SETS_VERSION = 7
@@ -241,7 +246,7 @@ class LimitedSets:
         for set_name, set_fields in self.sets_scryfall.data.items():
             set_code = set_fields.seventeenlands[0]
             if set_code in self.sets_17lands.data:
-                if re.match(r"^Y\d{2}[A-Za-z]{3}$", set_code):
+                if _is_alchemy_set_code(set_code):
                     alchemy_sets[set_name] = self.sets_17lands.data[set_code]
                 else:
                     temp_dict.data[set_name] = self.sets_17lands.data[set_code]
@@ -254,7 +259,7 @@ class LimitedSets:
 
         for set_code, set_fields in self.sets_17lands.data.items():
             if set_code not in matched_codes:
-                if re.match(r"^Y\d{2}[A-Za-z]{3}$", set_code):
+                if _is_alchemy_set_code(set_code):
                     alchemy_sets[set_code] = set_fields
                 else:
                     temp_dict.data[set_code] = set_fields

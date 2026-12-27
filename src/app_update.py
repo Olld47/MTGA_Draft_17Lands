@@ -5,13 +5,12 @@ import ssl
 import re
 import certifi
 from typing import Tuple
+from src.constants import GITHUB_API_REPO_URL
 from src.logger import create_logger
 
 logger = create_logger()
 
-UPDATE_LATEST_URL = (
-    "https://api.github.com/repos/Olld47/MTGA_Draft_17Lands/releases/latest"
-)
+UPDATE_LATEST_URL = f"{GITHUB_API_REPO_URL}/releases/latest"
 
 
 class AppUpdate:

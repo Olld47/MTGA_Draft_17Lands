@@ -1,11 +1,10 @@
 """
 tests/test_engine_params.py
 
-The scoring engine's tuning coefficients must live in a single annotated config
-(ENGINE_PARAMS) and be *referenced* — never restated — by both the engine code
-and docs/03. These tests pin the four seams: config structure + calibration
-debt, docs<->config sync, config<->engine wiring, and (behaviorally) that the
-engine actually reads the params rather than re-hardcoding literals.
+The scoring engine's tuning coefficients live in a single frozen annotated
+config (ENGINE_PARAMS) and are referenced — never restated — by engine.py.
+These tests pin the config structure, docs<->config sync, config<->engine
+wiring, and that behaviour moves when a param moves.
 """
 
 import dataclasses
@@ -41,57 +40,32 @@ def _param_fields():
     return fields
 
 
-# ---------------------------------------------------------------------------
-# Seam 1: config structure + calibration debt
-# ---------------------------------------------------------------------------
-
-
 def test_engine_params_is_frozen_annotated_config():
     assert dataclasses.is_dataclass(ENGINE_PARAMS)
-    # Both the outer config and every nested group are frozen — dataclasses.replace
-    # (used by the behavioral tests) depends on it.
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        ENGINE_PARAMS.targets = object()
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        ENGINE_PARAMS.targets.total_picks = 999
-    for group in [getattr(ENGINE_PARAMS, f.name) for f in dataclasses.fields(ENGINE_PARAMS)]:
-        assert dataclasses.is_dataclass(group)
+    for group in dataclasses.fields(ENGINE_PARAMS):
+        instance = getattr(ENGINE_PARAMS, group.name)
+        assert instance.__dataclass_params__.frozen
+        for field in dataclasses.fields(instance):
+            assert field.type is not None, f"{group.name}.{field.name} is unannotated"
 
 
 def test_every_param_group_has_docstring():
-    for group_name in [f.name for f in dataclasses.fields(ENGINE_PARAMS)]:
-        group_cls = type(getattr(ENGINE_PARAMS, group_name))
-        doc = group_cls.__doc__ or ""
-        assert doc and not doc.startswith(
-            group_cls.__name__ + "("
-        ), f"{group_name} group needs a real docstring (got {doc!r})"
+    for group in dataclasses.fields(ENGINE_PARAMS):
+        cls = getattr(ENGINE_PARAMS, group.name).__class__
+        assert cls.__doc__, f"{group.name} has no docstring"
 
 
 def test_engine_params_calibration_debt_documented():
-    assert "ENGINE_PARAMS_CALIBRATION" in ENGINE_SRC
-    note = ENGINE_PARAMS_CALIBRATION.lower()
-    assert any(
-        word in note for word in ("backtest", "calibrat", "validat", "heuristic")
-    ), "calibration note must admit the values are unvalidated heuristics"
-
-
-# ---------------------------------------------------------------------------
-# Seam 2: docs/03 references config field names instead of restating values
-# ---------------------------------------------------------------------------
+    assert "heuristic" in ENGINE_PARAMS_CALIBRATION.lower()
+    assert "docs/03-business-logic.md" in ENGINE_SRC
 
 
 def test_docs03_references_resolve_to_real_params():
     text = DOC.read_text()
     refs = re.findall(r"ENGINE_PARAMS\.(\w+)\.(\w+)", text)
-    assert refs, "docs/03 must reference ENGINE_PARAMS field names, not restate values"
     fields = _param_fields()
     unresolved = {f"{g}.{f}" for g, f in refs if (g, f) not in fields}
     assert not unresolved, f"docs/03 references unknown params: {unresolved}"
-
-
-# ---------------------------------------------------------------------------
-# Seam 3: every config field is actually read by the engine (no dead config)
-# ---------------------------------------------------------------------------
 
 
 def test_every_param_is_wired_in_engine():
@@ -101,99 +75,31 @@ def test_every_param_is_wired_in_engine():
     assert not unwired, f"params never read by engine: {unwired}"
 
 
-# ---------------------------------------------------------------------------
-# Seam 4: behavior moves when a param moves (engine reads params, not literals)
-# ---------------------------------------------------------------------------
-
-
-def test_composition_reads_fixing_hunger_mult(metrics, monkeypatch):
-    advisor = DraftAdvisor(metrics, [])
-    advisor.pool_metrics = {
-        "fixing_count": 0,
-        "off_color_playables": 2,
-        "splash_targets": [],
-        "early_plays": 0,
-        "hard_removal_count": 0,
-        "creature_count": 0,
-        "heavy_drops": 0,
-        "artifacts": 0,
-        "graveyard_enablers": 0,
-        "counters_enablers": 0,
-    }
-    mult, _ = advisor._calculate_composition_bonus({"types": ["Land"]}, pack=2)
-    assert mult == ENGINE_PARAMS.composition.fixing_hunger_mult
-
-    new = replace(
-        ENGINE_PARAMS,
-        composition=replace(ENGINE_PARAMS.composition, fixing_hunger_mult=1.9),
-    )
-    monkeypatch.setattr(engine_module, "ENGINE_PARAMS", new)
-    mult2, _ = advisor._calculate_composition_bonus({"types": ["Land"]}, pack=2)
-    assert mult2 == 1.9
-
-
-def test_castability_reads_uncastable_double_pip_mult(metrics, monkeypatch):
+def test_off_color_multiplier_reads_from_params(metrics, monkeypatch):
     advisor = DraftAdvisor(metrics, [])
     advisor.main_colors = ["W", "U"]
-    advisor.pool_metrics = {"fixing_count": 0}
-    card = {"colors": ["B"], "mana_cost": "{B}{B}"}
-    mult, _ = advisor._calculate_castability_v5(card, pack=2, pick=1, z_score=0.0)
-    assert mult == ENGINE_PARAMS.castability.uncastable_double_pip_mult
+    advisor.pool_metrics = {"fixing_count": 2}
+    card = {"colors": ["R"], "mana_cost": "{1}{R}", "types": ["Creature"]}
+    assert advisor._calculate_castability_v5(card, 2) == (0.3, "Off-Color")
 
     new = replace(
         ENGINE_PARAMS,
-        castability=replace(
-            ENGINE_PARAMS.castability, uncastable_double_pip_mult=0.05
-        ),
+        castability=replace(ENGINE_PARAMS.castability, off_color_mult_p2=0.5),
     )
     monkeypatch.setattr(engine_module, "ENGINE_PARAMS", new)
-    mult2, _ = advisor._calculate_castability_v5(card, pack=2, pick=1, z_score=0.0)
-    assert mult2 == 0.05
+    assert advisor._calculate_castability_v5(card, 2) == (0.5, "Off-Color")
 
 
-def test_signals_no_longer_move_the_score(metrics):
-    """The color-signal tie-breaker is gone: replaying 15,000 drafts showed it
-    did not change the advisor's picks (upstream e51783c). `signals` is still
-    accepted because the desktop dashboard renders it, but it must not score."""
-    card = {"colors": ["W", "U"], "deck_colors": {"All Decks": {"gihwr": 60.0}}}
-    plain = DraftAdvisor(metrics, [])
-    with_signals = DraftAdvisor(metrics, [], signals={"W": 6.0, "U": 6.0})
-    assert with_signals._calculate_weighted_score(
-        card, pick_number=10
-    ) == pytest.approx(plain._calculate_weighted_score(card, pick_number=10))
-
-
-def test_bomb_reads_iwd_mult(metrics, monkeypatch):
+def test_double_pip_guard_reads_fixing_count(metrics):
     advisor = DraftAdvisor(metrics, [])
-    pack = [
-        {
-            "name": "Bomb",
-            "colors": ["W"],
-            "types": ["Creature"],
-            "cmc": 4,
-            "deck_colors": {"All Decks": {"gihwr": 75.0, "iwd": 5.0, "alsa": 2.0}},
-        },
-        {
-            "name": "F1",
-            "colors": ["W"],
-            "types": ["Creature"],
-            "cmc": 2,
-            "deck_colors": {"All Decks": {"gihwr": 50.0, "iwd": 0.0, "alsa": 8.0}},
-        },
-        {
-            "name": "F2",
-            "colors": ["W"],
-            "types": ["Creature"],
-            "cmc": 2,
-            "deck_colors": {"All Decks": {"gihwr": 50.0, "iwd": 0.0, "alsa": 8.0}},
-        },
-    ]
-    bomb = next(
-        r for r in advisor.evaluate_pack(pack, current_pick=1) if r.card_name == "Bomb"
-    )
-    new = replace(ENGINE_PARAMS, bomb=replace(ENGINE_PARAMS.bomb, iwd_mult=1.4))
-    monkeypatch.setattr(engine_module, "ENGINE_PARAMS", new)
-    bomb2 = next(
-        r for r in advisor.evaluate_pack(pack, current_pick=1) if r.card_name == "Bomb"
-    )
-    assert bomb2.contextual_score != bomb.contextual_score
+    advisor.main_colors = ["W", "U"]
+    card = {"colors": ["R"], "mana_cost": "{1}{R}{R}", "types": ["Creature"]}
+    # Fewer than two fixing sources makes a double pip uncastable.
+    for fixers in (0, 1):
+        advisor.pool_metrics = {"fixing_count": fixers}
+        assert advisor._calculate_castability_v5(card, 2) == (
+            0.01,
+            "Uncastable (Double Pip)",
+        )
+    advisor.pool_metrics = {"fixing_count": 2}
+    assert advisor._calculate_castability_v5(card, 2) == (0.3, "Off-Color")

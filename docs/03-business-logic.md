@@ -21,104 +21,41 @@
 
 ## 1. Introduction
 
-The v5.5 Engine abandons rigid heuristics in favor of a fluid, context-aware model. It simulates high-level drafting by shifting its focus from global card quality to specific archetype performance as the draft progresses, while enforcing a sliding commitment curve to prevent late-draft indecision.
+The v5.5 Engine scores each card in a pack from its win rate in the lane's pair, a power bonus for exceptional cards, one off-color multiplier from pack two, and its value to the best deck the pool can build. Coefficients live in `ENGINE_PARAMS` in `src/advisor/engine.py`, not as literals in the scoring methods.
 
 ---
 
-## 2. Lane Detection (Sunk Cost Evasion)
+## 2. Lane Detection
 
-The engine does not "lock in" colors based on the first few picks. It uses recency bias to ensure that recent high-quality picks outweigh early mistakes.
+`_identify_main_colors` finds the established lane from the cards drafted so far. Its colors set `main_archetype`, the pair whose win rate becomes the base score, and the reference for off-color checks.
 
-- **Formula:** `Score = Base Z-Score * Recency Multiplier`
-- **Recency Multiplier:** scales linearly from `ENGINE_PARAMS.lane.recency_base`x for the first drafted card up to `ENGINE_PARAMS.lane.recency_base` + `ENGINE_PARAMS.lane.recency_range`x for the most recent card.
-- **Effect:** If you pivot from Red to Blue in Pack 2, the "Gravity" of your Red picks decays rapidly, allowing the Advisor to suggest the correct Blue cards for your current UX reality.
+## 3. Base Score and Archetype Gravity
 
----
-
-## 3. Archetype Gravity (Pair Performance)
-
-Instead of evaluating a card globally (e.g., its win rate across all 17Lands users), the engine identifies your leading "Color Pair" (e.g., Blue-Black/UB) and prioritizes data for that specific pairing.
-
-- **Gravity Logic:** The engine scores all 10 possible color pairs based on the weighted power of cards in your pool and the presence of "Gold" cards that reward specific pairs.
-- **Progressive Weighting:** the archetype weight starts at `ENGINE_PARAMS.progressive.arch_weight_base` (global win rate dominates early) and grows by `ENGINE_PARAMS.progressive.arch_weight_ramp` per pick, capped at `ENGINE_PARAMS.progressive.arch_weight_max`; archetype stats are ignored below `ENGINE_PARAMS.progressive.min_arch_samples` samples.
-- **No Synergy bonus.** A separate archetype-synergy multiplier was removed: replaying 15,000 drafts showed switching it off left the advisor's agreement with drafters, and its relation to event wins, unchanged (upstream `e51783c`). The pair weight above already carries a card's archetype performance.
-
----
+`_calculate_base_score` uses the card's win rate in `main_archetype` when that pair has at least 10 samples, otherwise its overall win rate. Both go through `overall_win_rate(card)`, which falls back to `gihwr_estimate` while 17Lands has fewer than 500 games in hand. `_score_from_wr` maps a win rate onto the score scale: `ENGINE_PARAMS.progressive.base_score_offset` (50) at the format's mean, `ENGINE_PARAMS.progressive.base_score_scale` (15) points per standard deviation. When the pair's win rate moves the score by at least `ENGINE_PARAMS.progressive.arch_reason_points` (5.0), the reason names the pair.
 
 ## 4. Color Commitment and Castability
 
-Pack 1 carries **no off-color penalty**. Replaying 15,000 drafts showed the
-pack-1 sliding scale did not change the advisor's picks, so it was removed
-(upstream `e51783c`); a drafter should take the best card while the lane is
-still open. Off-color discipline starts in pack 2.
+Pack 1 has no off-color penalty while the lane is still forming. From pack two, `_calculate_castability_v5` applies one multiplier, `ENGINE_PARAMS.castability.off_color_mult_p2` (0.3), to every off-color card. A card with two or more off-color mana symbols when `pool_metrics["fixing_count"] < 2` is treated as uncastable (`0.01`, `ENGINE_PARAMS.castability.double_pip_reason`). Off-color pip counting uses `off_color_requirements` so hybrid costs need only one payable color. The tiered splash, bomb-splash, premium-removal and greedy-splash rules were removed after 19 sets × 500 simulated drafts showed the single multiplier plus deck value produced decks about as good (`#309`, `#322`).
 
-| Phase      | Logic Name | Behavior                                                                                       |
-| :--------- | :--------- | :--------------------------------------------------------------------------------------------- |
-| **Pack 1** | Stay Open  | No penalty at any pick.                                                                        |
-| **Pack 2** | Soft Lock  | Off-color cards drop to `ENGINE_PARAMS.castability.off_color_mult_p2` unless they are bombs (splash rules in §8). |
-| **Pack 3** | Hard Lock  | Off-color cards drop to `ENGINE_PARAMS.castability.off_color_mult_p3` so the pool stays playable. |
+## 5. Power Bonus and Elite Designation
 
-A double-pip off-lane card with fewer than
-`ENGINE_PARAMS.castability.double_pip_fixing_floor` fixing sources is treated as
-uncastable (`ENGINE_PARAMS.castability.uncastable_double_pip_mult`).
-
-**Late-signal capitalization was removed.** The pack-1 "this card fell later
-than its ALSA" bonus did not change the advisor's picks in the same replay and
-is gone; the wheel percentage in §6 is still shown for information.
-
----
-
-## 5. Compositional Math & Dynamic Needs
-
-Modern Limited is dictated by "Mana Velocity" and "Mana Stability."
-
-- **Velocity Target:** `ENGINE_PARAMS.targets.target_early_plays`+ "Early Plays" (CMC ≤ `ENGINE_PARAMS.targets.early_cmc_max` Creatures or cheap interaction).
-- **Velocity Hunger:** The engine projects your final early-play count based on your current pool relative to the remaining picks in the draft. If the projection is below target entering Pack 2, early plays receive a "Critical: Needs 2-Drops" multiplier up to `1.0 + ENGINE_PARAMS.composition.early_plays_mult_cap`, scaled by `ENGINE_PARAMS.composition.early_plays_scale` per missing early play (Pack 1 gets the milder `ENGINE_PARAMS.composition.early_plays_pack1_mult`).
-- **No top-heavy penalty.** The "Curve Too Heavy" dampener (0.7x for expensive cards after four heavy drops) was removed: it did not change the advisor's picks in a 15,000-draft replay (upstream `e51783c`). The creature, removal, fixing and early-play needs below remain.
-- **Dynamic Fixing Hunger:** The engine actively monitors whether you are drafting a highly synergistic 2-color deck, or moving towards a "Good Stuff" 3/4-color splash strategy. If the number of drafted off-color playables exceeds your dedicated fixing tools (dual lands, treasures, dorks) by Pack 2, fixing cards receive a massive `ENGINE_PARAMS.composition.fixing_hunger_mult` "Critical: Needs Fixing" multiplier.
-
----
+`z_score` compares the card's `overall_win_rate` to the pack's mean and standard deviation. A card above `ENGINE_PARAMS.progressive.power_bonus_min_z` gains `z_score × 10`, with no separate IWD multiplier (`#323`). A card is marked elite when its Z-score reaches `ENGINE_PARAMS.targets.bomb_z_score` (1.5) and its castability multiplier clears `ENGINE_PARAMS.bomb.elite_castability_floor` (0.4).
 
 ## 6. Wheel Chance (Shown, Not Scored)
 
-The engine estimates each card's chance of coming back from its ALSA and its rank in the pack, and shows it in the Wheel column. It doesn't change the card's score. Packs with fewer than 9 cards, and picks 9 and later, show no chance. The existing curves assume eight-player, one-card picks: Pick-Two and other pod sizes show no percentage until a suitable model exists. This does not disable the scanner's pack-return tracker.
+`_wheel_chance` estimates the return probability from ALSA and the card's rank in the pack, and shows it in the Wheel column without changing the score. Packs with fewer than `ENGINE_PARAMS.wheel.cutoff_pick` (9) cards, and picks at or after 9, show no chance. Only eight-player, one-card drafts get a percentage; the curves assume that format. Rank 0 is scaled by `ENGINE_PARAMS.wheel.rank0_mult` (0.10) and ranks 1–2 by `ENGINE_PARAMS.wheel.rank_top2_mult` (0.40).
 
-**Removed rules.** Two heuristic blocks that used to live here were deleted
-after the same replay showed they did not change the picks: **Value Over
-Replacement** (and the format-texture count only it read) and **Archetype
-Glue** (a common/uncommon lane-overperformance bonus). Cards are judged by their
-win rates and the need multipliers in §5, not by a separate role-scarcity or
-glue score.
+## 7. Early Win-Rate Estimates
 
----
+17Lands hides a card's win rate until it has 500 games in hand. `add_win_rate_estimates` in `src/card_utils.py` fits a line from average pick to win rate on rated cards (0.25 SD earlier per pick, average pick 4.5) and writes the estimate to `gihwr_estimate` — a separate field that never overwrites `gihwr`. `overall_win_rate` reads `gihwr` first and `gihwr_estimate` second. Scores use the estimate; tables show only 17Lands' own numbers. An estimated card gets `ENGINE_PARAMS.progressive.estimate_reason` in its reasons.
 
-## 7. Semantic Role Analysis (Interaction)
+## 8. Value to the Deck
 
-The app parses Scryfall community tags to understand a card's functional role. The artifact, graveyard and counters synergy multipliers and their three ETL tag queries were removed in 4.32 because those tags were absent from the checked datasets. Custom datasets carrying those tags no longer receive the corresponding bonuses.
+`_add_deck_value` (weight `ENGINE_PARAMS.bomb.deck_value_weight`, 1.0) moves each recommendation by `SD(scores) × z(value)` where `value` comes from `marginal_values` — the change in the pool's best quick-build score if that card were picked. Basic lands and uncastable double-pip spells are excluded from `deck_candidates` so deck value cannot promote them. The calculation is memoized on `(metrics, pool, pack)` and invalidates when copy counts or ratings change. A reason of "Better/Worse for the deck" is added when the shift reaches `ENGINE_PARAMS.progressive.arch_reason_points` (5.0).
 
-- **Hard Removal Quota:** Targets `ENGINE_PARAMS.targets.target_hard_removal`+ removal spells. If the pool is lacking entering Pack 2, interaction cards receive a `ENGINE_PARAMS.composition.removal_hunger_mult` panic multiplier. The opposite rule — a "Removal Saturated" penalty once the quota was exceeded — was removed (upstream `e51783c`): past the quota, another removal spell is judged like any other card.
-- **Trick Diminishing Returns:** documented intent — combat tricks and Auras are intended to be capped with a diminishing-returns penalty, but that branch is **not yet wired into `engine.py`** (no trick cap currently exists; the tuning constant is deliberately absent from `ENGINE_PARAMS` until the feature lands).
+## 9. Removed Heuristics
 
----
-
-## 8. Power Bonus
-
-- **Logic:** A card is tagged as a **TRUE BOMB** only if its Z-Score is above `ENGINE_PARAMS.bomb.iwd_bomb_z` AND its **Improvement When Drawn (IWD)** is above `ENGINE_PARAMS.targets.iwd_premium_threshold`%. TRUE BOMBs then multiply their power bonus by `ENGINE_PARAMS.bomb.iwd_mult`, where the raw power bonus itself scales as Z × `ENGINE_PARAMS.bomb.power_bonus_scale` once Z clears `ENGINE_PARAMS.bomb.power_bonus_min_z`.
-- **Effect:** Distinguishes between "Great Filler" and "Game-Warping Power." These cards receive a power bonus that overrides the Sliding Commitment Curve, allowing for late-draft splashes (`ENGINE_PARAMS.targets.bomb_z_score` marks the elite threshold for both TRUE BOMB and the splash rules below).
-- **Splash tiers** (per `ENGINE_PARAMS.castability`): bombs splash at `ENGINE_PARAMS.castability.bomb_splash_mult_p2` / `ENGINE_PARAMS.castability.bomb_splash_mult_p3` once fixing clears `ENGINE_PARAMS.castability.splash_fixing_floor_p2` / `ENGINE_PARAMS.castability.splash_fixing_floor_p3`; premium removal splashes at the same tier; a greedy two-pip bomb splashes at `ENGINE_PARAMS.castability.greedy_splash_mult` with `ENGINE_PARAMS.castability.greedy_fixing_floor` fixing; a single off-lane pip with dedicated fixing splashes at `ENGINE_PARAMS.castability.splashable_mult`. Double off-lane pips with no fixing are uncastable (`ENGINE_PARAMS.castability.uncastable_double_pip_mult`).
-
----
-
-## 9. Value to the Deck
-
-The score also asks how much each card would add to the deck the pool can make.
-
-- **Deck value:** V(pool) is the deck score (section 10C) of the best of Suggest Deck's quick builds for the pool. These are the consistency, curve and greedy builds for each leading color pair, plus the soup build. Splash colors are priced as Suggest Deck prices them. A card's value to the deck is V(pool + card) − V(pool).
-- **Early picks:** Until the pool is full, it is padded with stand-in cards so the builds always have about 23 spells to choose from. There are `round(23 × (41 − cards taken) / 42)` of them: 22 at the first pick, none at the last. Each is a colorless 3-mana creature rated at the set's average GIH WR. Early on, a card adds value when it beats an average card and fits the pool's colors; the padding fades out as real cards replace it.
-- **Blend.** Basic lands and spells marked **Uncastable (Double Pip)** keep their original scores. For the remaining distinct cards, multiply each deck value's z-score by the standard deviation of the original scores (weight `1.0`). If all scores are tied, use a scale of one point. Cards without a value keep their scores. Equal deck values leave the order unchanged. Moves of at least five points appear in the card's reasons, for example **Better for the deck (+7.4)**. Scores can drop below zero.
-- The experiments below measured the original blend before the 4.36 exclusions for basic lands and uncastable spells.
-- **Evidence:** 17Lands ratings were split by draft into two halves. With and without this term, the advisor drafted 500 fresh drafts per set in 19 sets on one half, and the other half judged its decks (run 46734820138). Weight 1 raised the simulated decks' win rate by 0.80 points (45 standard errors), positive in every set. Rerun on 4.35, with the helper as released, every draft's result repeated (run 47402320882). Rank regret, which measures how far below the advisor's top card the drafters' own picks fell, did not get worse (−1.2 SEs). The deck score values nonbasic lands at zero in a deck of two colors or fewer, and the term drafts about one fewer land card per draft. Priced by their 17Lands draw effect against the basics they replace (run 46782062870), the lands its decks give up cost 0.27 points, so the gain net of lands is 0.53 points (24 SEs). A land term in deck value is the planned follow-up.
-- **Cost.** About 0.25 s per pick on average (0.6 s at the 95th percentile). A refresh can reuse the last calculation when the metrics object, pool and pack are unchanged. A change to a copy count or a card's ratings invalidates the calculation.
+The measured-data replay sequence (`#256`–`#275`, `#297`–`#302`, `#320`–`#324`) removed the separate bonuses for creatures, removal, fixing, two-drops and high IWD, the composition multipliers, the on-lane bonus, pack-1 off-color pressure, Curve Too Heavy, Removal Saturated, Synergy/Glue, VOR, late-signal capitalization, the 0.8x wheel multiplier, the Tempo build, and the second-place promotion of Safe Core. See `docs/agents/` experiments and `Tools/AdvisorReplay` for the underlying measurements.
 
 ---
 

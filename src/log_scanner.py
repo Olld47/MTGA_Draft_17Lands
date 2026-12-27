@@ -333,7 +333,7 @@ class ArenaScanner:
                 with self.lock:
                     if self.session.draft_sets:
                         self.__new_log(self.session.draft_sets[0], event_type, draft_id)
-                    self.draft_log.info(event_line.strip())
+                    self._write_draft_log(event_line)
                     self.session.pick_offset.position = self.session.draft_start_offset
                     self.session.pack_offset.position = self.session.draft_start_offset
                     self.session.pool_offset.position = self.session.draft_start_offset

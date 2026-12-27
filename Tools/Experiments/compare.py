@@ -19,6 +19,7 @@ import sys
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import read  # noqa: E402
 import experiment as ex  # noqa: E402
 from pools import BASICS  # noqa: E402
 
@@ -26,9 +27,6 @@ MAX_LEFT_OUT = 0.05
 Z95 = 1.96
 
 
-def read(path):
-    with gzip.open(path, "rt", encoding="utf-8") as f:
-        return json.load(f)
 
 
 # ---------------------------------------------------------------- checks
