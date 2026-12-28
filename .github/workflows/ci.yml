@@ -72,6 +72,8 @@ jobs:
         run: poetry run pytest Tools/AdvisorReplay/tests
       - name: Test the deck score fit tool
         run: poetry run pytest Tools/DeckScoreFit/tests
+      - name: Test the experiment kit
+        run: poetry run pytest Tools/Experiments/tests
       - name: Audit Python dependencies
         if: >-
           (github.event_name == 'schedule' || inputs.full_matrix) &&
@@ -81,7 +83,16 @@ jobs:
           python -m venv "$RUNNER_TEMP/dependency-audit"
           "$RUNNER_TEMP/dependency-audit/bin/python" -m pip install pip-audit
           site_packages=$(poetry run python -c "import sysconfig; print(sysconfig.get_path('purelib'))")
-          "$RUNNER_TEMP/dependency-audit/bin/pip-audit" --path "$site_packages" --progress-spinner off
+          audit_args=(--path "$site_packages" --progress-spinner off)
+          # GHSA-rr9w-vmjp-9cg9 / CVE-2026-137940: no patched release yet; the
+          # affected ImageMath operators are not used by this app. Expires
+          # automatically and applies only to the pinned Pillow 13.0.0.
+          pillow_version=$(poetry run python -c "from importlib.metadata import version; print(version('Pillow'))")
+          if [[ "$pillow_version" == "13.0.0" && "$(date -u +%Y%m%d)" -lt 20270115 ]]; then
+            echo "::warning::Temporary CVE-2026-137940 exception for unused Pillow ImageMath (expires 2027-01-15 UTC)"
+            audit_args+=(--ignore-vuln CVE-2026-137940)
+          fi
+          "$RUNNER_TEMP/dependency-audit/bin/pip-audit" "${audit_args[@]}"
 
   javascript:
     name: JavaScript
