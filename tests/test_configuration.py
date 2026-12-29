@@ -1,13 +1,15 @@
-import pytest
 import json
 import os
 import subprocess
 import sys
-from unittest.mock import patch, MagicMock
-from dataclasses import asdict
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
 
 # Import the functions to be tested
 from src.configuration import (
+    CONFIG_FILE,
     read_configuration,
     write_configuration,
     reset_configuration,
@@ -15,6 +17,53 @@ from src.configuration import (
     get_config_path,
     Settings,
 )
+
+
+def test_pytest_isolates_preferences_before_collection():
+    directory = os.environ.get("MTGA_DRAFT_TOOL_CONFIG_DIR")
+    assert directory, "pytest must redirect preferences before importing the app"
+    assert Path(CONFIG_FILE) == Path(directory) / "config.json"
+    # Import itself is side-effect free; profile isolation is what matters here.
+
+
+@pytest.mark.parametrize("local_config", [False, True])
+def test_isolated_preferences_in_fresh_process(tmp_path, local_config):
+    """Import, save and reset must leave user and checkout preferences alone."""
+    home = tmp_path / "home"
+    home.mkdir()
+    local = tmp_path / "config.json"
+    original = '{"settings":{"language":"zh"}}'
+    if local_config:
+        local.write_text(original, encoding="utf-8")
+
+    profile = tmp_path / "profile"
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), APPDATA=str(home))
+    env["MTGA_DRAFT_TOOL_CONFIG_DIR"] = str(profile)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(Path(__file__).resolve().parents[1]), env.get("PYTHONPATH", "")]
+    )
+    code = """
+from src import configuration as cfg
+
+# This branch has no import-time writes: boot calls init_configuration first.
+assert cfg.init_configuration()
+config, loaded = cfg.read_configuration()
+assert loaded and config == cfg.Configuration()
+config.settings.language = "zh"
+assert cfg.write_configuration(config)
+assert cfg.read_configuration() == (config, True)
+assert cfg.reset_configuration()
+assert cfg.read_configuration() == (cfg.Configuration(), True)
+"""
+    subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, env=env, check=True, timeout=60
+    )
+    assert (profile / "config.json").is_file()
+    assert not list(home.rglob("config.json"))
+    if local_config:
+        assert local.read_text(encoding="utf-8") == original
+    else:
+        assert not local.exists()
 
 
 @pytest.fixture
@@ -324,6 +373,7 @@ def test_init_configuration_default_writes_user_config_in_subprocess(tmp_path):
         root.mkdir()
 
     env = dict(os.environ)
+    env.pop("MTGA_DRAFT_TOOL_CONFIG_DIR", None)  # do not inherit pytest's profile
     env["PYTHONPATH"] = repo_root
     env["HOME"] = str(home)
     env["APPDATA"] = str(appdata)

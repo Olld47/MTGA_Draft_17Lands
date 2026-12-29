@@ -41,19 +41,24 @@ def test_payable_hybrid_gets_same_lane_treatment(metrics, cost, colors, plain_co
 
 
 @pytest.mark.parametrize("cost,fixing,expected", [
-    ("{2}{U/R}", {"R": 1}, 0.45),
-    ("{2}{R/U}", {"U": 1}, 0.45),
-    ("{2}{U/R}", {}, 0.05),
-    ("{G/U}{B}", {"U": 1}, 0.05),  # on-lane hybrid cannot excuse a black pip
+    ("{2}{U/R}", {"R": 1}, 0.3),
+    ("{2}{R/U}", {"U": 1}, 0.3),
+    ("{2}{U/R}", {}, 0.3),
+    ("{G/U}{B}", {"U": 1}, 0.3),   # on-lane hybrid cannot excuse a black pip
     ("{U}{R}", {"R": 1}, 0.01),    # genuine gold still requires both colors
 ])
 def test_splash_requires_a_payable_route_for_each_symbol(metrics, cost, fixing, expected):
+    """Off-color pip counting still follows the hybrid payment rules.
+
+    4.39 replaced the tiered splash multipliers with one off-color multiplier
+    plus a double-pip guard, so assert the pip count via the two outcomes that
+    remain: 0.01 (unfixed double pip) vs 0.3 (everything else).
+    """
     advisor = DraftAdvisor(metrics, [])
     advisor.main_colors = ["W", "G"]
-    advisor.fixing_map = fixing
     advisor.pool_metrics["fixing_count"] = sum(fixing.values())
     card = spell("Splash", cost, list({p for p in cost if p in "WUBRG"}))
-    assert advisor._calculate_castability_v5(card, 2, 1, 2.0)[0] == expected
+    assert advisor._calculate_castability_v5(card, 2)[0] == expected
 
 
 def test_two_brid_does_not_force_an_off_color_basic():
@@ -137,12 +142,13 @@ def test_optional_symbols_still_ask_for_sources_of_a_deck_color(cost):
 
 
 def test_costless_gold_card_keeps_the_one_pip_estimate(metrics):
+    """Without a printed cost the pip count is unknown; keep the one-pip guess
+    so an unfixed off-color card is not misclassified as an uncastable double pip."""
     advisor = DraftAdvisor(metrics, [])
     advisor.main_colors = ["W", "G"]
-    advisor.fixing_map = {"U": 1, "R": 1}
-    advisor.pool_metrics["fixing_count"] = 1
+    advisor.pool_metrics["fixing_count"] = 0
     card = spell("No cost", "", ["U", "R"])
-    assert advisor._calculate_castability_v5(card, 2, 1, 2.0) == (0.45, "Bomb Splash")
+    assert advisor._calculate_castability_v5(card, 2) == (0.3, "Off-Color")
 
 
 def test_greedy_double_pip_splash_needs_two_sources(metrics):

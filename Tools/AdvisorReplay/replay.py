@@ -74,6 +74,16 @@ class App:
             self.full_names.setdefault(name.split(" // ")[0], name)
         self.unmatched = Counter()
 
+    @property
+    def deck_builder(self):
+        """The builder module, or None for legacy copies without src.mana_cost.
+
+        Computed on access through _builder_api() so App.__init__ can still
+        construct a replay against an old --src copy.
+        """
+        builder, _ = self._builder_api()
+        return builder
+
     def _builder_api(self):
         """Return (deck_builder module or None, builders dict).
 

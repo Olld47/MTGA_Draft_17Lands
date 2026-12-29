@@ -3,6 +3,7 @@ src/dataset.py
 Data storage and retrieval for card ratings.
 """
 
+from src.card_utils import add_win_rate_estimates
 from src.utils import (
     Result,
     check_file_integrity,
@@ -345,6 +346,9 @@ class Dataset:
             self._invalidate_resolution()
             self._name_index = name_index
             self._id_index = id_index
+            # Estimate a win rate for cards 17Lands has not rated yet; the
+            # estimate lives in its own field, never overwriting gihwr.
+            add_win_rate_estimates(json_data.get("card_ratings", {}))
             self._dataset = json_data
         return result
 

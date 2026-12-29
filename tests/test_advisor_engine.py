@@ -79,9 +79,7 @@ def test_analyze_pool(mock_metrics):
 
     advisor = DraftAdvisor(mock_metrics, pool)
 
-    assert advisor.pool_metrics["early_plays"] == 15
-    assert advisor.pool_metrics["hard_removal_count"] == 1
-    assert advisor.pool_metrics["fixing_count"] == 1
+    assert advisor.pool_metrics == {"fixing_count": 1}
 
 
 def test_calculate_castability_v5(mock_metrics):
@@ -90,24 +88,21 @@ def test_calculate_castability_v5(mock_metrics):
     advisor.pool_metrics = {"fixing_count": 0}
 
     # On lane card
-    mult, _ = advisor._calculate_castability_v5(
-        {"colors": ["W"]}, pack=2, pick=1, z_score=0.0
-    )
-    assert mult == 1.0
+    assert advisor._calculate_castability_v5({"colors": ["W"]}, pack=2) == (1.0, "")
 
-    # Off lane card, double pip (uncastable)
-    mult, _ = advisor._calculate_castability_v5(
-        {"colors": ["B"], "mana_cost": "{B}{B}"}, pack=2, pick=1, z_score=0.0
-    )
-    assert mult == 0.01
-
-    # Splashable bomb
-    mult, _ = advisor._calculate_castability_v5(
-        {"colors": ["R"], "mana_cost": "{R}"}, pack=2, pick=1, z_score=2.0
-    )
-
-    # Without fixing in the pool, it's heavily penalized even if it's a bomb
-    assert mult == 0.05
+    # Off lane: one multiplier from pack 2, unless a double pip lacks fixing
+    single = {"colors": ["R"], "mana_cost": "{3}{R}"}
+    double = {"colors": ["R"], "mana_cost": "{3}{R}{R}"}
+    for pack in (2, 3):
+        for fixing, expected in (
+            (0, (0.01, "Uncastable (Double Pip)")),
+            (1, (0.01, "Uncastable (Double Pip)")),
+            (2, (0.3, "Off-Color")),
+            (3, (0.3, "Off-Color")),
+        ):
+            advisor.pool_metrics = {"fixing_count": fixing}
+            assert advisor._calculate_castability_v5(single, pack) == (0.3, "Off-Color")
+            assert advisor._calculate_castability_v5(double, pack) == expected
 
 
 def test_wheel_chance(mock_metrics):
@@ -235,8 +230,24 @@ def test_evaluate_pack_elite_detection(mock_metrics):
 
     assert len(recs) == 4
     assert recs[0].card_name == "Bomb"
-    # Elite designation triggers because Z-score > 1.5, IWD > 4.5, and it is on-color
+    # Elite designation triggers because Z-score > 1.5 and it is on-color
     assert recs[0].is_elite is True
+
+
+def test_iwd_does_not_change_a_score(mock_metrics):
+    """Two cards that differ only in IWD score the same."""
+
+    def card(name, gihwr, iwd):
+        return {"name": name, "colors": ["G"], "types": ["Creature"], "cmc": 3, "mana_cost": "{2}{G}",
+                "deck_colors": {"All Decks": {"gihwr": gihwr, "iwd": iwd}}}
+
+    pack = [card("High", 66.0, 9.0), card("Low", 66.0, 0.0)]
+    pack += [card(f"Filler {i}", 52.0, 0.0) for i in range(6)]
+    recs = {r.card_name: r for r in DraftAdvisor(mock_metrics, []).evaluate_pack(pack, 1)}
+
+    assert recs["High"].z_score > 1.0
+    assert recs["High"].contextual_score == recs["Low"].contextual_score
+    assert recs["High"].reasoning == recs["Low"].reasoning
 
 
 def _white_blue_advisor(metrics):
@@ -268,26 +279,7 @@ def _white_card(name, pair_wr):
     }
 
 
-@pytest.mark.parametrize(
-    "pick,expected", [(1, 59.7), (13, 68.1), (15, 69.5), (30, 69.5)]
-)
-def test_archetype_weight_ramps_within_the_pack(mock_metrics, pick, expected):
-    """The archetype's edge is weighted 0.65 at a pack's first pick and 1.21 at
-    its 13th, the last choice in a 14-card pack. It stops at 1.3, at pick 15."""
-    advisor = DraftAdvisor(mock_metrics, [])
-    advisor.main_archetype = "WU"
-    card = _white_card("Glue", 59.0)
-
-    # The mean is 55 and the SD 4, and a score is 50 + 15 points per SD.
-    # Pick 1: 55 + 0.647 * (59 - 55) = 57.6, 0.65 SD up: 50 + 0.65 * 15 = 59.7.
-    # Pick 13: 55 + 1.207 * (59 - 55) = 59.8, 1.21 SD up: 50 + 1.21 * 15 = 68.1.
-    # Pick 15: 55 + 1.3 * (59 - 55) = 60.2, 1.3 SD up: 50 + 1.3 * 15 = 69.5.
-    assert advisor._calculate_weighted_score(card, pick) == pytest.approx(
-        expected, abs=0.05
-    )
-
-
-@pytest.mark.parametrize("samples,expected", [(1000, 69.5), (500, 69.5), (9, 50.0)])
+@pytest.mark.parametrize("samples,expected", [(1000, 65.0), (10, 65.0), (9, 50.0)])
 def test_pair_rate_counts_in_full_from_ten_games(mock_metrics, samples, expected):
     """A pair rate isn't shrunk toward the overall one for having few games.
     Under 10 games it isn't used at all, and the card scores its overall rate."""
@@ -296,119 +288,82 @@ def test_pair_rate_counts_in_full_from_ten_games(mock_metrics, samples, expected
     card = _white_card("Glue", 59.0)
     card["deck_colors"]["WU"]["samples"] = samples
 
-    assert advisor._calculate_weighted_score(card, 15) == pytest.approx(
-        expected, abs=0.05
-    )
+    # The mean is 55 and the SD 4, and a score is 50 + 15 points per SD.
+    assert advisor._calculate_base_score(card) == pytest.approx(expected, abs=0.05)
 
 
-@pytest.mark.parametrize(
-    "pick,cards_per_pick,points",
-    [(1, 1, 9.7), (6, 1, 13.2), (1, 2, 9.7), (6, 2, 16.7), (7, 2, 18.1)],
-)
-def test_pick_two_weighs_a_pick_by_the_cards_gone(
-    mock_metrics, pick, cards_per_pick, points
-):
-    """Pick-Two drafts take two cards a pick, so their pick 6 weighs the
-    archetype like pick 11 of a one-card draft: 10 cards have left the pack."""
+@pytest.mark.parametrize("pick,cards_per_pick", [(1, 1), (13, 1), (1, 2), (7, 2)])
+def test_pair_rate_counts_the_same_at_every_pick(mock_metrics, pick, cards_per_pick):
+    """The pair's edge is one SD, 15 points, at any pick and in Pick-Two."""
     advisor = _white_blue_advisor(mock_metrics)
     pack = [_white_card("Glue", 59.0), _white_card("Plain", 55.0)]
 
     recs = advisor.evaluate_pack(pack, pick, cards_per_pick=cards_per_pick)
 
-    # The edge is one SD, so it scores 15 points times the weight: 0.647 at
-    # pick 1, 0.88 at pick 6, 1.113 at pick 11 and 1.207 at pick 13.
     glue = next(r for r in recs if r.card_name == "Glue")
-    assert f"Better in WU (+{points})" in glue.reasoning
+    assert "Better in WU (+15.0)" in glue.reasoning
 
 
 def test_evaluate_pack_counts_the_archetype_edge_once(mock_metrics):
     """A card that does better in the lane's pair gains only through the
-    archetype weight, with no glue or synergy bonus on top, and says so."""
+    pair's win rate, with no glue or synergy bonus on top, and says so."""
     advisor = _white_blue_advisor(mock_metrics)
     glue, plain = _white_card("Glue", 59.0), _white_card("Plain", 55.0)
     recs = {r.card_name: r for r in advisor.evaluate_pack([glue, plain], 1)}
 
     # The two cards get the same multipliers, so their scores differ only by
-    # their base scores, 59.7 against 50. The old glue bonus added 20 more.
-    ratio = advisor._calculate_weighted_score(
-        glue, 1
-    ) / advisor._calculate_weighted_score(plain, 1)
+    # their base scores, 65 against 50. The old glue bonus added 20 more.
+    ratio = advisor._calculate_base_score(glue) / advisor._calculate_base_score(plain)
     assert recs["Glue"].contextual_score == pytest.approx(
         recs["Plain"].contextual_score * ratio, abs=0.1
     )
-    assert "Better in WU (+9.7)" in recs["Glue"].reasoning
+    assert "Better in WU (+15.0)" in recs["Glue"].reasoning
     assert not any("WU" in r for r in recs["Plain"].reasoning)
 
 
-def test_composition_bonus_heuristics(mock_metrics):
-    advisor = DraftAdvisor(mock_metrics, [])
+def test_pool_needs_add_no_multiplier(mock_metrics):
+    """A pool short of creatures, removal, 2-drops and fixing scores each of them
+    as any other card of its rating, before value to the deck."""
 
-    # Setup pool metrics to trigger specific heuristic thresholds
-    advisor.pool_metrics = {
-        "creature_count": 5,
-        "fixing_count": 0,
-        "off_color_playables": 2,
-        "hard_removal_count": 1,
-        "early_plays": 2,
-    }
-    advisor.pool = [1] * 20  # Simulate mid-draft (Pick 20)
+    def card(name, **fields):
+        return {"name": name, "cmc": 4, "mana_cost": "{3}{W}", "colors": ["W"], "types": ["Sorcery"],
+                "deck_colors": {"All Decks": {"gihwr": 55.0}}, **fields}
 
-    # 1. An expensive card is judged like any other, however many the pool has
-    assert advisor._calculate_composition_bonus(
-        {"cmc": 6, "types": ["Sorcery"]}, pack=2
-    ) == (1.0, "")
+    pack = [
+        card("Plain"),
+        card("Creature", types=["Creature"]),
+        card("Removal", tags=["removal"]),
+        card("Two-Drop", cmc=2, mana_cost="{1}{W}", types=["Creature"]),
+        card("Fixing", tags=["fixing_ramp"]),
+    ]
+    advisor = DraftAdvisor(mock_metrics, [card(f"Spell {i}") for i in range(20)])
+    advisor.DECK_VALUE_WEIGHT = 0.0
+    recs = advisor.evaluate_pack(pack, 6, 2)
 
-    # 2. Creature Quota Bonus
-    mult, reason = advisor._calculate_composition_bonus(
-        {"cmc": 3, "types": ["Creature"]}, pack=2
-    )
-    assert mult == 1.25
-    assert "Critical: Needs Creatures" in reason
-
-    # 3. Fixing Hunger (Because off_color_playables > fixing_count)
-    mult, reason = advisor._calculate_composition_bonus({"types": ["Land"]}, pack=2)
-    assert mult == 1.4
-    assert "Critical: Needs Fixing" in reason
-
-    # 4. Removal Hunger
-    mult, reason = advisor._calculate_composition_bonus({"tags": ["removal"]}, pack=2)
-    assert mult == 1.3
-    assert "Critical: Needs Removal" in reason
-
-    # 5. Removal past the need is judged like any other card, however much the pool has
-    advisor.pool_metrics["hard_removal_count"] = 7
-    assert advisor._calculate_composition_bonus(
-        {"cmc": 3, "types": ["Instant"], "tags": ["removal"]}, pack=2
-    ) == (1.0, "")
+    assert len({r.contextual_score for r in recs}) == 1
+    assert not any("Needs" in reason for r in recs for reason in r.reasoning)
 
 
-@pytest.mark.parametrize("pack", [1, 2, 3])
-def test_fixing_gets_no_bonus_without_a_need(mock_metrics, pack):
-    """Only 'Critical: Needs Fixing' raises a fixing card's score."""
-    advisor = DraftAdvisor(mock_metrics, [])
-    advisor.pool_metrics = {
-        "fixing_count": 3,
-        "off_color_playables": 1,
-    }
+def test_lane_colors_get_no_bonus(mock_metrics):
+    """In pack 1, cards of the same rating score the same in and out of the
+    lane, before value to the deck."""
+    advisor = _white_blue_advisor(mock_metrics)
+    advisor.DECK_VALUE_WEIGHT = 0.0
+    pack = [_white_card("On", 55.0), {**_white_card("Off", 55.0), "colors": ["R"]}]
+    on, off = advisor.evaluate_pack(pack, 5, 1)
 
-    assert advisor._calculate_composition_bonus(
-        {"types": ["Land"], "colors": ["W", "U"]}, pack=pack
-    ) == (1.0, "")
+    assert on.contextual_score == off.contextual_score
 
 
 def test_pack_one_has_no_off_color_penalty(mock_metrics):
     advisor = DraftAdvisor(mock_metrics, [])
     advisor.main_colors = ["W", "U"]
-    for pick in (1, 9, 14):
-        for cost in ("{1}{B}", "{B}{R}", "{B}{B}"):
-            card = {"colors": ["B"], "mana_cost": cost}
-            assert advisor._calculate_castability_v5(card, 1, pick, 0.0) == (1.0, "")
-    # From pack 2 it applies as before.
+    for cost in ("{1}{B}", "{B}{R}", "{B}{B}"):
+        card = {"colors": ["B"], "mana_cost": cost}
+        assert advisor._calculate_castability_v5(card, 1) == (1.0, "")
+    # From pack 2 it applies.
     card = {"colors": ["B"], "mana_cost": "{1}{B}"}
-    assert advisor._calculate_castability_v5(card, 2, 1, 0.0) == (0.05, "Off-Color")
-
-
-# --- Value to the deck (DraftAdvisor._add_deck_value) ---
+    assert advisor._calculate_castability_v5(card, 2) == (0.3, "Off-Color")
 
 
 def _card(name, color, gihwr, cmc=3):
@@ -420,6 +375,26 @@ def _card(name, color, gihwr, cmc=3):
         "types": ["Creature"],
         "deck_colors": {"All Decks": {"gihwr": gihwr}},
     }
+
+
+def test_playable_off_color_spell_gives_no_fixing_bonus(mock_metrics):
+    # The lone black spell in a WU pool used to trigger a 1.4x bonus in pack 2.
+    pool = (
+        [_card(f"White {i}", "W", 55.0) for i in range(10)]
+        + [_card(f"Blue {i}", "U", 55.0) for i in range(9)]
+        + [_card("Splash", "B", 55.0)]
+    )
+    advisor = DraftAdvisor(mock_metrics, pool)
+    advisor.DECK_VALUE_WEIGHT = 0.0
+    plain = _card("Plain", "W", 55.0)
+    fixer = dict(plain, name="Fixer", tags=["fixing_ramp"])
+
+    recs = advisor.evaluate_pack([plain, fixer], current_pick=6, current_pack=2)
+    scores = {r.card_name: r.contextual_score for r in recs}
+    assert scores["Fixer"] == scores["Plain"]
+
+
+# --- Value to the deck (DraftAdvisor._add_deck_value) ---
 
 
 DECK_VALUE_PACK = [
@@ -552,6 +527,48 @@ def test_deck_value_cannot_promote_a_basic_land(mock_metrics, deck_values):
     forest = next(r for r in recs if r.card_name == "Forest")
     assert forest.contextual_score == 0
     assert forest.reasoning == ["Basic Land (Skip)"]
+
+
+@pytest.mark.parametrize("pack_number", [2, 3])
+@pytest.mark.parametrize("fixers, excluded", [(0, True), (1, True), (2, False)])
+def test_deck_value_skips_double_pips_without_two_fixers(
+    mock_metrics, deck_values, monkeypatch, pack_number, fixers, excluded
+):
+    """However much the deck would gain, an unfixed double pip keeps its score."""
+    _, values = deck_values
+    values.update({"Alpha": 0.0, "Beta": 1.0, "Single": 5.0, "Double": 50.0})
+    pack = DECK_VALUE_PACK[:2] + [
+        _card("Single", "R", 65.0),
+        dict(_card("Double", "R", 65.0), mana_cost="{1}{R}{R}"),
+    ]
+    pool = [_card(f"{c}{i}", c, 60.0) for c in "WU" for i in range(8)] + [
+        {
+            "name": f"Dual {i}",
+            "colors": ["W", "U"],
+            "types": ["Land"],
+            "deck_colors": {"All Decks": {"gihwr": 55.0}},
+        }
+        for i in range(fixers)
+    ]
+
+    def advise(weight):
+        monkeypatch.setattr(DraftAdvisor, "DECK_VALUE_WEIGHT", weight)
+        advisor = DraftAdvisor(mock_metrics, pool)
+        assert set(advisor.main_colors[:2]) == {"W", "U"}
+        assert advisor.pool_metrics["fixing_count"] == fixers
+        recs = advisor.evaluate_pack(pack, 3, current_pack=pack_number)
+        return {r.card_name: r for r in recs}
+
+    without, with_value = advise(0.0), advise(1.0)
+    double = with_value["Double"]
+    moved = double.contextual_score != without["Double"].contextual_score
+    assert moved != excluded
+    assert (DraftAdvisor.DOUBLE_PIP_REASON in double.reasoning) == excluded
+    assert ("Off-Color" in double.reasoning) != excluded
+    if excluded:
+        assert double.contextual_score == min(r.contextual_score for r in with_value.values())
+        # The other off-color card still gets its deck value.
+        assert with_value["Single"].contextual_score > without["Single"].contextual_score
 
 
 def test_deck_value_invalidates_after_in_place_edits(mock_metrics, deck_values):

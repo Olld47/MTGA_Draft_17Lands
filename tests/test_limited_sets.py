@@ -2,6 +2,9 @@ import pytest
 import os
 import json
 import datetime
+import io
+import time
+import urllib.error
 import urllib.request
 from unittest.mock import patch
 from src.limited_sets import (
@@ -926,3 +929,228 @@ def test_substitute_string_date_shift(mock_cache, mock_urlopen, limited_sets):
         mock_date.min = datetime.date.min
         output_sets = limited_sets.retrieve_limited_sets()
     assert "Cube" in output_sets.data
+
+
+def _network(failing=(), *, missing_filter=None, paginated=False):
+    """Serve a small set list, optionally failing a host or the second page."""
+    filters = {
+        "expansions": ["OTJ"],
+        "start_dates": {"OTJ": "2024-04-16T00:00:00Z"},
+        "formats_by_expansion": {"OTJ": ["PremierDraft"]},
+    }
+    sets = {
+        "has_more": False,
+        "data": [
+            {
+                "name": "Outlaws of Thunder Junction",
+                "code": "otj",
+                "set_type": "expansion",
+                "digital": False,
+            }
+        ],
+    }
+
+    if missing_filter:
+        del filters[missing_filter]
+    next_page = "https://api.scryfall.com/sets?page=2"
+    if paginated:
+        sets.update(has_more=True, next_page=next_page)
+
+    def urlopen(request, **kwargs):
+        host = "17lands" if "17lands.com" in request.full_url else "scryfall"
+        if request.full_url == next_page:
+            if "page2" in failing:
+                raise urllib.error.URLError("page 2 unavailable")
+            return io.BytesIO(MOCK_URL_RESPONSE_SCRYFALL_SETS)
+        if host in failing:
+            raise urllib.error.URLError("unreachable")
+        return io.BytesIO(json.dumps(filters if host == "17lands" else sets).encode())
+
+    return patch("src.limited_sets.urllib.request.urlopen", side_effect=urlopen)
+
+
+@patch("src.limited_sets.time.sleep")
+@pytest.mark.parametrize("failing", [("17lands",), ("scryfall",), ("17lands", "scryfall")])
+def test_failed_fetch_is_retried_on_the_next_start(mock_sleep, failing, tmp_path):
+    path = str(tmp_path / "sets.json")
+    with _network(failing):
+        assert not LimitedSets(path).retrieve_limited_sets().data
+
+    with _network():
+        sets = LimitedSets(path).retrieve_limited_sets()
+
+    assert list(sets.data) == ["Outlaws of Thunder Junction"]
+
+
+@patch("src.limited_sets.time.sleep")
+def test_failed_fetch_keeps_the_expired_list_and_does_not_renew_it(mock_sleep, tmp_path):
+    path = str(tmp_path / "sets.json")
+    with _network():
+        LimitedSets(path).retrieve_limited_sets()
+    two_days_ago = time.time() - 2 * 86400
+    os.utime(path, (two_days_ago, two_days_ago))
+
+    with _network(("17lands", "scryfall")):
+        sets = LimitedSets(path).retrieve_limited_sets()
+
+    assert list(sets.data) == ["Outlaws of Thunder Junction"]
+    assert not LimitedSets(path)._is_cache_valid()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        json.dumps({"version": LIMITED_SETS_VERSION, "data": {}}),
+        json.dumps({"version": LIMITED_SETS_VERSION - 1, "data": {}}),
+    ],
+    ids=["damaged", "empty list", "older version"],
+)
+def test_unusable_cache_is_fetched_again(content, tmp_path):
+    path = tmp_path / "sets.json"
+    path.write_text(content, encoding="utf-8")
+
+    with _network():
+        sets = LimitedSets(str(path)).retrieve_limited_sets()
+
+    assert list(sets.data) == ["Outlaws of Thunder Junction"]
+
+
+def test_fresh_cache_is_used_without_a_request(tmp_path):
+    path = str(tmp_path / "sets.json")
+    with _network():
+        LimitedSets(path).retrieve_limited_sets()
+
+    with _network() as urlopen:
+        sets = LimitedSets(path).retrieve_limited_sets()
+
+    urlopen.assert_not_called()
+    assert list(sets.data) == ["Outlaws of Thunder Junction"]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        {"missing_filter": "start_dates"},
+        {"missing_filter": "formats_by_expansion"},
+        {"paginated": True, "failing": ("page2",)},
+    ],
+    ids=["missing dates", "missing formats", "failed second page"],
+)
+@patch("src.limited_sets.time.sleep")
+def test_partial_fetch_preserves_cache_until_a_healthy_restart(
+    mock_sleep, tmp_path, failure
+):
+    path = tmp_path / "sets.json"
+    old = SetDictionary(latest_set="MKM", data={"MKM": SetInfo(set_code="MKM")})
+    assert LimitedSets(path).write_sets_file(old)
+    two_days_ago = time.time() - 2 * 86400
+    os.utime(path, (two_days_ago, two_days_ago))
+    contents, modified = path.read_bytes(), path.stat().st_mtime_ns
+
+    with _network(**failure):
+        fallback = LimitedSets(path).retrieve_limited_sets()
+
+    assert path.stat().st_mtime_ns == modified
+    assert path.read_bytes() == contents
+    assert fallback.data == old.data
+    assert fallback.latest_set == "MKM"
+    assert fallback.special_events[0].set_code == "MKM"
+
+    with _network(paginated=True):
+        recovered = LimitedSets(path).retrieve_limited_sets()
+    assert recovered.latest_set == "OTJ"
+    assert "Wilds of Eldraine" in recovered.data  # Only on the second page
+    assert recovered.data["Outlaws of Thunder Junction"].start_date == "2024-04-16"
+    assert LimitedSets(path)._is_cache_valid()
+
+
+def test_refresh_repairs_incomplete_metadata_without_losing_custom_sets(tmp_path):
+    path = tmp_path / "sets.json"
+    name = "Outlaws of Thunder Junction"
+    old = SetDictionary(data={name: OLD_SETS_FORMAT["OTJ"], **TEST_SETS})
+    assert LimitedSets(path).write_sets_file(old)
+    two_days_ago = time.time() - 2 * 86400
+    os.utime(path, (two_days_ago, two_days_ago))
+
+    with _network():
+        LimitedSets(path).retrieve_limited_sets()
+
+    cached, success = LimitedSets(path).read_sets_file()
+    assert success
+    otj = cached.data[name]
+    assert otj.start_date == "2024-04-16"
+    assert "PremierDraft" in otj.formats
+    assert otj.set_code == "OTJ"
+    assert otj.arena == ["OTJ", "BIG", "OTP", "SPG"]
+    assert otj.scryfall == ["OTJ", "BIG", "OTP", "SPG"]
+    assert cached.data["Test1"].arena == ["aDfafdfasdf"]
+
+
+@patch("src.limited_sets.time.sleep")
+@patch("src.limited_sets.urllib.request.urlopen")
+def test_paginated_retry_discards_the_failed_attempt(urlopen, mock_sleep, tmp_path):
+    first_page = {
+        "has_more": True,
+        "next_page": "https://api.scryfall.com/sets?page=2",
+        "data": [{"name": "Obsolete", "code": "old", "set_type": "expansion"}],
+    }
+    urlopen.side_effect = [
+        io.BytesIO(json.dumps(first_page).encode()),
+        urllib.error.URLError("interrupted"),
+        io.BytesIO(MOCK_URL_RESPONSE_SCRYFALL_SETS),
+    ]
+
+    sets = LimitedSets(tmp_path / "sets.json").retrieve_scryfall_sets()
+
+    assert "Obsolete" not in sets.data
+    assert "Outlaws of Thunder Junction" in sets.data
+    assert urlopen.call_args.args[0].full_url == "https://api.scryfall.com/sets"
+
+
+@pytest.mark.parametrize(
+    "bad_fields",
+    [
+        {"expansions": "OTJ"},
+        {"start_dates": []},
+        {"start_dates": {}},
+        {"formats_by_expansion": {}},
+        {"formats_by_expansion": {"OTJ": "Draft"}},
+    ],
+)
+@patch("src.limited_sets.urllib.request.urlopen")
+def test_malformed_filters_are_discarded_on_retry(urlopen, bad_fields, tmp_path):
+    filters = {
+        "expansions": ["OTJ"],
+        "start_dates": {"OTJ": "2024-04-16T00:00:00Z"},
+        "formats_by_expansion": {"OTJ": ["PremierDraft"]},
+        **bad_fields,
+    }
+    urlopen.side_effect = [
+        io.BytesIO(json.dumps(filters).encode()),
+        io.BytesIO(MOCK_URL_RESPONSE_17LANDS_FILTERS),
+    ]
+    sets = LimitedSets(tmp_path / "sets.json").retrieve_17lands_sets(wait=0)
+    assert "OM1" in sets.data
+    assert sets.data["OTJ"].start_date == "2024-04-16"
+    assert sets.data["OTJ"].formats[0] == "PremierDraft"
+
+
+@patch("src.limited_sets.urllib.request.urlopen")
+def test_refresh_restores_rolling_cube_dates_in_an_older_cache(urlopen, tmp_path):
+    path = tmp_path / "sets.json"
+    cube = SetInfo(seventeenlands=["Cube"], start_date="2020-01-01")
+    assert LimitedSets(path).write_sets_file(SetDictionary(data={"Cube": cube}))
+    two_days_ago = time.time() - 2 * 86400
+    os.utime(path, (two_days_ago, two_days_ago))
+    urlopen.side_effect = [
+        io.BytesIO(MOCK_URL_RESPONSE_17LANDS_FILTERS),
+        io.BytesIO(MOCK_URL_RESPONSE_SCRYFALL_SETS),
+    ]
+
+    refreshed = LimitedSets(path).retrieve_limited_sets()
+
+    expected = datetime.date.today() - datetime.timedelta(days=30)
+    assert refreshed.data["Cube"].start_date == expected.isoformat()
+    cached, _ = LimitedSets(path).read_sets_file()
+    assert cached.data["Cube"].start_date == REPLACE_PHRASE_DATE_SHIFT

@@ -3,11 +3,10 @@ src/advisor/deck_builder.py
 AI Deck Suggester and Auto-Optimizer. Generates distinct archetype variants.
 """
 
-import copy
 import logging
 import re
 import itertools
-from typing import List
+from typing import List, NamedTuple
 from src import constants
 from src.card_data import CardData
 from src.card_logic import get_oracle_text
@@ -557,6 +556,8 @@ class DeckPlanner:
 
 
 _DEFAULT_PLANNER = DeckPlanner()
+# Alias for experiment tooling that swaps the deck cache in-process.
+GLOBAL_DECK_CACHE = _DEFAULT_PLANNER._cache
 
 # Module-level aliases for the planner's variant builders. The planner methods
 # are the implementation; these keep the historical names working for callers
@@ -643,30 +644,6 @@ def score_build(deck, colors, pool_size, metrics, splash=(), tier_data=None):
     )
 
 
-def active_deck_colors(pips):
-    """The colors a deck's spells ask for, most pips first."""
-    return sorted((c for c, n in pips.items() if n > 0), key=lambda c: -pips[c])
-
-
-def score_build(deck, colors, pool_size, metrics, splash=(), tier_data=None):
-    """A built deck's (score, breakdown), as Suggest Deck ranks its decks.
-
-    colors are the colors the deck was built in and splash the ones among them
-    that are a splash. The rest are its main colors; any other color its spells
-    need is a splash too."""
-    spells = [c for c in deck if "Land" not in c.get("types", [])]
-    active = active_deck_colors(mana_color_demand(spells, colors))
-    main = [c for c in colors if c not in splash]
-    return calculate_holistic_score(
-        deck,
-        active,
-        pool_size,
-        metrics,
-        tier_data,
-        splash_colors=[c for c in active if c not in main],
-    )
-
-
 def clear_deck_cache():
     _DEFAULT_PLANNER.clear_cache()
 
@@ -681,9 +658,7 @@ def get_sideboard(pool, deck_stacked):
         used_count = deck_counts.get(name, 0)
         sb_count = total_count - used_count
         if sb_count > 0:
-            sb_card = copy.deepcopy(c)
-            sb_card["count"] = sb_count
-            sideboard.append(sb_card)
+            sideboard.append({**c, "count": sb_count})
     return sideboard
 
 
