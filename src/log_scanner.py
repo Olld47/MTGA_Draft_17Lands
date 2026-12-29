@@ -49,6 +49,44 @@ logger = create_logger()
 _dataset_selector = DatasetSelector()
 
 
+def read_log_lines(path: str, offset: int):
+    """Yield each complete line after a byte offset, with the offset that follows it.
+
+    A line Arena is still writing is left for the next scan. Adding up line
+    lengths avoids tell(), which is slow enough on a text file to add seconds
+    to startup.
+    """
+    with open(path, "rb") as log:
+        # A trailing CR could be half a CRLF write. Accept it only if the
+        # preceding record used bare CR, including when resuming a replay.
+        previous_cr = False
+        if offset:
+            log.seek(offset - 1)
+            previous_cr = log.read(1) == b"\r"
+        for raw in log:
+            # Binary iteration already splits ordinary LF and CRLF logs.
+            if raw.endswith(b"\n") and raw.find(b"\r", 0, -2) == -1:
+                previous_cr = False
+                offset += len(raw)
+                yield raw.decode("utf-8", errors="replace").replace("\r\n", "\n"), offset
+                continue
+
+            # A CR-only log may arrive in one read.
+            records = raw.splitlines(keepends=True)
+            for index, record in enumerate(records):
+                if record.endswith(b"\n"):
+                    previous_cr = False
+                elif record.endswith(b"\r"):
+                    if index == len(records) - 1 and not previous_cr:
+                        return
+                    previous_cr = True
+                else:
+                    return
+                offset += len(record)
+                line = record.rstrip(b"\r\n").decode("utf-8", errors="replace")
+                yield line + "\n", offset
+
+
 def strip_inventory(line: str) -> str:
     """Remove the account inventory from a log line, leaving other lines unchanged."""
     if not any(f'"{key}"' in line for key in INVENTORY_KEYS):
@@ -513,32 +551,26 @@ class ArenaScanner:
         offset = cursor.position
 
         try:
-            with open(self.arena_file, "r", encoding="utf-8", errors="replace") as log:
-                log.seek(offset)
-                while True:
-                    line = log.readline()
-                    if not line:
-                        break
-                    if not line.endswith("\n") and not line.endswith("\r"):
-                        break
+            # Binary iteration with accumulated byte offsets avoids tell() on a
+            # text file, which added seconds to startup on large logs; handles
+            # LF, CRLF and bare-CR Arena logs.
+            for line, current_pos in read_log_lines(self.arena_file, offset):
+                cursor.position = current_pos
 
-                    current_pos = log.tell()
-                    cursor.position = current_pos
+                if line.startswith("[UnityCrossThreadLogger]"):
+                    content = line[24:].strip()
+                    if content and content[0].isdigit() and (":" in content):
+                        self._last_seen_timestamp = content
 
-                    if line.startswith("[UnityCrossThreadLogger]"):
-                        content = line[24:].strip()
-                        if content and content[0].isdigit() and (":" in content):
-                            self._last_seen_timestamp = content
-
-                    start_idx = detect_string(line, search_strings)
-                    if start_idx != -1:
-                        self._write_draft_log(line)
-                        # Ensure we grab the start of the valid JSON dictionary
-                        json_start = line.find("{")
-                        if json_start != -1:
-                            yield line[json_start:]
-                        else:
-                            yield line[start_idx:]
+                start_idx = detect_string(line, search_strings)
+                if start_idx != -1:
+                    self._write_draft_log(line)
+                    # Ensure we grab the start of the valid JSON dictionary
+                    json_start = line.find("{")
+                    if json_start != -1:
+                        yield line[json_start:]
+                    else:
+                        yield line[start_idx:]
         except Exception as e:
             logger.error(f"Error scanning {search_strings}: {e}")
 

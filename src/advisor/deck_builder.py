@@ -644,6 +644,17 @@ def score_build(deck, colors, pool_size, metrics, splash=(), tier_data=None):
     )
 
 
+class BuildContext(NamedTuple):
+    """Inputs to Power that cannot be recovered from a suggested deck's cards."""
+
+    colors: tuple[str, ...]
+    splash: tuple[str, ...]
+    pool_size: int
+
+    def score(self, deck, metrics):
+        return score_build(deck, self.colors, self.pool_size, metrics, splash=self.splash)
+
+
 def clear_deck_cache():
     _DEFAULT_PLANNER.clear_cache()
 

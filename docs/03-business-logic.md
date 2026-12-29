@@ -31,7 +31,7 @@ The v5.5 Engine scores each card in a pack from its win rate in the lane's pair,
 
 ## 3. Base Score and Archetype Gravity
 
-`_calculate_base_score` uses the card's win rate in `main_archetype` when that pair has at least 10 samples, otherwise its overall win rate. Both go through `overall_win_rate(card)`, which falls back to `gihwr_estimate` while 17Lands has fewer than 500 games in hand. `_score_from_wr` maps a win rate onto the score scale: `ENGINE_PARAMS.progressive.base_score_offset` (50) at the format's mean, `ENGINE_PARAMS.progressive.base_score_scale` (15) points per standard deviation. When the pair's win rate moves the score by at least `ENGINE_PARAMS.progressive.arch_reason_points` (5.0), the reason names the pair.
+`_calculate_base_score` uses `pair_win_rate(card, main_archetype)`, which shrinks the pair's win rate toward the card's overall rate by `n / (n + PAIR_RATE_GAMES)` (1000 games), so a pair with few games does not dominate the score. Both go through `overall_win_rate(card)`, which falls back to `gihwr_estimate` while 17Lands has fewer than 500 games in hand. `_score_from_wr` maps a win rate onto the score scale: `ENGINE_PARAMS.progressive.base_score_offset` (50) at the format's mean, `ENGINE_PARAMS.progressive.base_score_scale` (15) points per standard deviation. When the pair's win rate moves the score by at least `ENGINE_PARAMS.progressive.arch_reason_points` (5.0), the reason names the pair.
 
 ## 4. Color Commitment and Castability
 
@@ -63,7 +63,7 @@ The measured-data replay sequence (`#256`–`#275`, `#297`–`#302`, `#320`–`#
 
 ### A. Frank Karsten Mana Base Engine ("Auto-Lands")
 
-Users can click a single button to perfectly balance their lands using Pro-Tour heuristics:
+Auto Lands assigns basic lands to meet the deck's colored mana requirements.
 
 - **Pip Volume Calculation:** Counts the exact number of specific colored mana symbols.
 - **Universal Fixer Detection:** Explicitly identifies Treasure-makers, Fetchlands, and "Any Color" dorks.
