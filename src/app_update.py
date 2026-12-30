@@ -5,7 +5,6 @@ import urllib.request
 import ssl
 import re
 import certifi
-from functools import cached_property
 from typing import Tuple
 from src.constants import GITHUB_API_REPO_URL
 from src.logger import create_logger

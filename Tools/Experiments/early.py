@@ -22,6 +22,7 @@ from collections import Counter
 from datetime import date
 
 from ratings import DumpNames, dataset_names, holdout, read_games
+from common import read  # noqa: E402
 
 START_GAMES = 1000
 LATE_FROM = 15
@@ -101,9 +102,6 @@ def with_picks(data, picks):
     return data
 
 
-def read(path):
-    with gzip.open(path, "rt", encoding="utf-8") as f:
-        return json.load(f)
 
 
 def main(argv=None):

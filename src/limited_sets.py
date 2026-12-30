@@ -11,7 +11,6 @@ import ssl
 import time
 import os
 import urllib.request
-from functools import cached_property
 import certifi
 from typing import Dict, List, Tuple
 from pydantic import BaseModel, Field

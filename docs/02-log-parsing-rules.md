@@ -27,12 +27,6 @@ to protect an otherwise different new pack from reset.
 
 ### Draft reset and historical replay
 
-Different nonempty draft IDs reset the pool; matching IDs preserve it. For bot
-events without an ID, a backwards pack/pick transition also checks recorded
-history. A pack or pick whose cards all belong to the recorded pack is treated
-as historical replay. A different earlier pack resets the previous pool even
-when the join event was missed. A repeated P1P1 at the current position does not
-erase the first pick. Sharing a single card with a historical pack is insufficient
 to protect an otherwise different new pack from reset.
 
 ## 2. Robust Matching Algorithm

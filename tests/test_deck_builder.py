@@ -508,10 +508,6 @@ def test_greedy_splash_is_capped(mock_metrics):
     assert u_spells <= 2, f"Splash not capped: {u_spells} blue spells"
 
 
-def _blue_spells(deck):
-    return sum(c["count"] for c in deck if c["colors"] == ["U"] and "Land" not in c["types"])
-
-
 def test_greedy_skips_unsupported_pair_instead_of_over_splashing(mock_metrics):
     """The planner rejects a thin main pair rather than over-splashing."""
     from src.advisor.deck_builder import DeckPlanner

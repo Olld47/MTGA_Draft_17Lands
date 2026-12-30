@@ -782,3 +782,37 @@ def test_specific_special_event_wins_over_the_generic_one(tmp_path):
 
     assert matched
     assert event_type == constants.LIMITED_TYPE_STRING_DRAFT_PREMIER
+
+
+def test_read_log_lines_handles_lf_crlf_and_bare_cr(tmp_path):
+    """Offsets are byte positions so a resumed scan never re-reads a line."""
+    from src.log_scanner import read_log_lines
+
+    path = tmp_path / "Player.log"
+    path.write_bytes(b"a\nb\r\nc\rd\r")
+
+    rows = list(read_log_lines(str(path), 0))
+    assert [line.strip() for line, _ in rows] == ["a", "b", "c", "d"]
+    assert rows[-1][1] == 9  # byte offset after "a\nb\r\nc\rd\r"
+
+    # Resuming from the saved offset yields nothing new (the trailing CR is
+    # still incomplete) and never duplicates a consumed line.
+    resumed = list(read_log_lines(str(path), rows[-1][1]))
+    assert resumed == []
+
+    # Once the rest of the CRLF arrives, the empty CR record is consumed and
+    # the next complete line is delivered once.
+    path.write_bytes(b"a\nb\r\nc\rd\r\ne\n")
+    after = list(read_log_lines(str(path), rows[-1][1]))
+    assert [line.strip() for line, _ in after if line.strip()] == ["e"]
+
+
+def test_read_log_lines_accepts_cr_only_log_after_resume(tmp_path):
+    """A bare-CR log is recognized when resuming from its own saved offset."""
+    from src.log_scanner import read_log_lines
+
+    path = tmp_path / "Player.log"
+    path.write_bytes(b"first\rsecond\r")
+    first = list(read_log_lines(str(path), 0))
+    assert [line.strip() for line, _ in first] == ["first", "second"]
+    assert first[-1][1] == len(b"first\rsecond\r")

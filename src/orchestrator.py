@@ -216,7 +216,7 @@ class DraftOrchestrator(threading.Thread):
                 logger.error(f"Logic Step Error: {e}")
 
             if refresh:
-                self.update_queue.put("REFRESH")
+                self.update_queue.put(RefreshMessage())
 
     def check_for_updates(self, force=False):
         """
