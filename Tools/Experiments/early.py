@@ -18,6 +18,7 @@ import csv
 import gzip
 import hashlib
 import json
+import os
 from collections import Counter
 from datetime import date
 
@@ -136,15 +137,30 @@ def main(argv=None):
         made[-1].setdefault("meta", {})["early.py"] = {
             "part": part, "day": args.day, "start": str(start), "excluded": sorted(left_out),
         }
-    # Bind the two outputs, including their exclusions, without rereading the large dumps.
+    # Bind the two outputs, including their exclusions, without rereading the
+    # large dumps. Stage every file first so an interruption never leaves one
+    # new output paired with an old one from a different run.
     run = hashlib.sha256(json.dumps(made, sort_keys=True).encode()).hexdigest()
-    for path, d in zip(args.out, made):
-        d["meta"]["early.py"]["run"] = run
-        with gzip.open(path, "wt", encoding="utf-8") as f:
-            json.dump(d, f)
-        rated = {c["name"] for c in d["card_ratings"].values()
-                 if c.get("deck_colors", {}).get("All Decks", {}).get("gihwr")}
-        print(f"{path}: {len(rated)} cards rated. Day 1 is {start}.")
+    staged = []
+    try:
+        for path, d in zip(args.out, made):
+            d["meta"]["early.py"]["run"] = run
+            tmp = f"{path}.tmp.{os.getpid()}"
+            staged.append((tmp, path, d))
+            with gzip.open(tmp, "wt", encoding="utf-8") as f:
+                json.dump(d, f)
+            # Verify the staged gzip is readable before publishing any output.
+            read(tmp)
+        for tmp, path, d in staged:
+            os.replace(tmp, path)
+            rated = {c["name"] for c in d["card_ratings"].values()
+                     if c.get("deck_colors", {}).get("All Decks", {}).get("gihwr")}
+            print(f"{path}: {len(rated)} cards rated. Day 1 is {start}.")
+    finally:
+        # Remove any staged temp that was not published by os.replace.
+        for tmp, _, _ in staged:
+            if os.path.exists(tmp):
+                os.remove(tmp)
 
 
 if __name__ == "__main__":

@@ -125,3 +125,28 @@ def test_same_dates_do_not_make_two_runs_a_pair(tmp_path, different_sample):
 
 def test_quoted_names():
     assert early.average_picks(picks(), set(), date(2026, 1, 2), 1, 1)["Bear, the Second"] == 2.0
+
+
+def test_failed_pair_write_does_not_replace_existing_outputs(tmp_path, monkeypatch):
+    """A failure while staging the second output must leave the old pair intact."""
+    out = [str(tmp_path / "early"), str(tmp_path / "late")]
+    old_pair = [{"meta": {"old": 1}, "card_ratings": {}}, {"meta": {"old": 2}, "card_ratings": {}}]
+    for path, payload in zip(out, old_pair):
+        with gzip.open(path, "wt", encoding="utf-8") as f:
+            json.dump(payload, f)
+
+    real_open = gzip.open
+
+    def failing_gzip_open(path, *args, **kwargs):
+        if str(path).startswith(out[1]):
+            raise OSError("disk full")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(early.gzip, "open", failing_gzip_open)
+    with pytest.raises(OSError, match="disk full"):
+        run(tmp_path, 2)
+
+    monkeypatch.undo()
+    for path, payload in zip(out, old_pair):
+        assert early.read(path) == payload
+    assert not list(tmp_path.glob("*.tmp.*"))

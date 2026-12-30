@@ -853,3 +853,14 @@ def test_read_log_lines_handles_separators_across_chunk_boundaries(tmp_path, mon
     rows = list(scanner.read_log_lines(str(path), 0))
     assert [line.strip() for line, _ in rows] == ["a", "b", "c", "d", "e"]
     assert rows[-1][1] == path.stat().st_size
+
+
+def test_read_log_lines_delivers_final_cr_record_at_eof(tmp_path):
+    """A bare CR at EOF ends a record even when earlier records used LF/CRLF."""
+    from src.log_scanner import read_log_lines
+
+    path = tmp_path / "Player.log"
+    path.write_bytes(b"first\nsecond\r\nthird\r")
+    rows = list(read_log_lines(str(path), 0))
+    assert [line.strip() for line, _ in rows] == ["first", "second", "third"]
+    assert rows[-1][1] == path.stat().st_size

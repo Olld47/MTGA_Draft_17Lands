@@ -627,3 +627,29 @@ def test_deck_value_favors_the_pools_colors(monkeypatch):
     gain = {n: blended[n].contextual_score - main[n].contextual_score for n in main}
     assert gain["On Color"] > gain["Off Color"]
     assert recs[0].card_name == "On Color"
+
+
+def test_base_score_uses_shrunk_measured_zero_pair_rate(mock_metrics):
+    """A measured 0% in the main pair must lower the base score, not be
+    treated as absent and fall back to the card's overall rate."""
+    card = {
+        "name": "Bear",
+        "cmc": 2,
+        "colors": ["G"],
+        "deck_colors": {
+            "All Decks": {"gihwr": 60.0},
+            "WG": {"gihwr": 0.0, "samples": 1000},
+        },
+    }
+    pool = [
+        dict(card, name=f"W{i}") for i in range(10)
+    ] + [
+        dict(card, name=f"G{i}") for i in range(8)
+    ]
+    advisor = DraftAdvisor(mock_metrics, pool)
+    advisor.main_archetype = "WG"
+
+    # Shrunk rate = 60 + 1000/2000 * (0 - 60) = 30.0
+    expected = advisor._score_from_wr(30.0)
+    assert advisor._calculate_base_score(card) == pytest.approx(expected)
+    assert advisor._calculate_base_score(card) < advisor._score_from_wr(60.0)

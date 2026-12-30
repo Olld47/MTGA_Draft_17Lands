@@ -63,21 +63,43 @@ def overall_win_rate(card: dict) -> float:
     )
 
 
-def pair_win_rate(card: dict, colors: str) -> float:
-    """The card's GIH win rate in decks of a color pair, or 0 if it has none.
+def pair_stats(card: dict, colors: str) -> tuple:
+    """Pair (measured_rate, games) for a color pair, or (None, None) if absent.
 
-    With few games behind it a pair's rate is mostly luck, so it counts
-    n / (n + PAIR_RATE_GAMES) for n games in hand, and the card's overall rate
-    counts for the rest. For scoring; show users the 17Lands field.
-    Older datasets keep the count under "gih" instead of "samples".
+    A measured 0.0% rate is real evidence and distinct from a missing rate.
+    Older datasets keep the game count under "gih" instead of "samples".
     """
-    stats = card.get(constants.DATA_FIELD_DECK_COLORS, {}).get(colors, {})
-    rate = float(stats.get(constants.DATA_FIELD_GIHWR) or 0.0)
-    overall = overall_win_rate(card)
+    # "All Decks" is the overall bucket: a 0% there means the card is unrated
+    # (its estimate lives in gihwr_estimate), not a measured pair result.
+    if colors == "All Decks" or len(colors) != 2:
+        return None, None
+    stats = card.get(constants.DATA_FIELD_DECK_COLORS, {}).get(colors) or {}
+    raw_rate = stats.get(constants.DATA_FIELD_GIHWR)
+    if raw_rate is None:
+        return None, None
     games = stats.get("samples")
     if games is None:
         games = stats.get(constants.DATA_FIELD_GIH)
-    if not rate or not overall or games is None:
+    try:
+        return float(raw_rate), (None if games is None else float(games))
+    except (TypeError, ValueError):
+        return None, None
+
+
+def pair_win_rate(card: dict, colors: str) -> float:
+    """The card's shrunk GIH win rate in decks of a color pair, or 0 if absent.
+
+    With few games behind it a pair's rate is mostly luck, so it counts
+    n / (n + PAIR_RATE_GAMES) for n games in hand, and the card's overall rate
+    counts for the rest. A measured 0% rate is weighted too, not skipped.
+    Use pair_stats() to distinguish a measured 0% from absent pair data.
+    For scoring; show users the 17Lands field.
+    """
+    rate, games = pair_stats(card, colors)
+    if rate is None:
+        return 0.0
+    overall = overall_win_rate(card)
+    if not overall or games is None:
         return rate
     weight = games / (games + PAIR_RATE_GAMES)
     return round(overall + weight * (rate - overall), 2)

@@ -51,9 +51,6 @@ _dataset_selector = DatasetSelector()
 
 
 READ_CHUNK_SIZE = 64 * 1024
-
-
-READ_CHUNK_SIZE = 64 * 1024
 _LINE_BREAKS = re.compile(rb"\r\n|\n|\r")
 
 
@@ -79,7 +76,9 @@ def read_log_lines(path: str, offset: int):
         while True:
             chunk = log.read(READ_CHUNK_SIZE)
             if not chunk:
-                if pending.endswith(b"\r") and previous_cr:
+                # At EOF no later LF can arrive to complete a CRLF, so a
+                # trailing CR is a complete bare-CR separator.
+                if pending.endswith(b"\r"):
                     line = pending[:-1].decode("utf-8", errors="replace")
                     yield line + "\n", offset + len(pending)
                 return

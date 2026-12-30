@@ -18,7 +18,7 @@ from src.advisor.schema import Recommendation
 from src.advisor.deck_value import marginal_values
 from src import constants
 from src.card_data import CardData
-from src.card_utils import get_functional_cmc, overall_win_rate, pair_win_rate
+from src.card_utils import get_functional_cmc, overall_win_rate, pair_stats, pair_win_rate
 from src.mana_cost import off_color_requirements
 from src.utils import normalize_color_string
 
@@ -440,9 +440,19 @@ class DraftAdvisor:
         """The card's win rate in the lane's pair, or its overall one when it has
         none there, on the score scale."""
         try:
-            return self._score_from_wr(
-                pair_win_rate(card, self.main_archetype) or overall_win_rate(card)
-            )
+            # "All Decks" is the dataset's overall bucket, whose 0% means
+            # unrated (estimates live in gihwr_estimate), not a measured zero.
+            # Only a real color pair can carry a measured 0% rate.
+            if len(self.main_archetype) == 2:
+                rate, _ = pair_stats(card, self.main_archetype)
+                wr = (
+                    pair_win_rate(card, self.main_archetype)
+                    if rate is not None
+                    else overall_win_rate(card)
+                )
+            else:
+                wr = overall_win_rate(card)
+            return self._score_from_wr(wr)
         except:
             return 0.0
 
