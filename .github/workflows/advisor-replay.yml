@@ -60,13 +60,13 @@ jobs:
     env:
       SET: ${{ matrix.set }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.2.2
       - name: Check out the base to compare with
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.2.2
         with:
           ref: ${{ env.BASE }}
           path: base
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.12"
       - run: python -m pip install poetry==2.4.1
@@ -98,7 +98,7 @@ jobs:
             poetry run python Tools/AdvisorReplay/replay.py --src . --drafts drafts.json.gz --dataset "$ratings.json.gz" --set "$SET" --label head --out "results/$ratings/$SET.head.json" $SIMULATE
             poetry run python Tools/AdvisorReplay/replay.py --src base --drafts drafts.json.gz --dataset "$ratings.json.gz" --set "$SET" --label base --out "results/$ratings/$SET.base.json" $SIMULATE ${SIMULATE:+--judge "results/$ratings/$SET.head.json"}
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: replay-${{ matrix.set }}
           path: results/
@@ -115,13 +115,13 @@ jobs:
         run: |
           echo "::error::The replay matrix was incomplete. No comparison can be published."
           exit 1
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.12"
       - run: python -m pip install poetry==2.4.1
       - run: poetry install --no-interaction
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           pattern: replay-*
           path: results
@@ -142,7 +142,7 @@ jobs:
               fi
             done
           } | tee report.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: replay-report
           path: report.md

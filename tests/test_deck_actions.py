@@ -319,3 +319,28 @@ def test_export_text_emits_an_mtga_decklist(actions):
 
     assert "White Knight" in text
     assert "Blue Flyer" in text
+
+
+def test_auto_optimize_picks_archetype_by_mana_symbols(actions):
+    """The archetype key uses the two colors with the most mana symbols across
+    all copies, not the first two in WUBRG order (10 W / 3 G / 2 B -> WG)."""
+    deck = [
+        _card("White Knight", 10, 2, ["Creature"], ["W"]),
+        _card("Green Bear", 3, 2, ["Creature"], ["G"]),
+        _card("Black Bat", 2, 2, ["Creature"], ["B"]),
+        _basic("Plains", 25),
+    ]
+    seen = {}
+
+    def fake_optimize(base_deck, base_sb, archetype_key, deck_colors):
+        seen["key"] = archetype_key
+        seen["colors"] = list(deck_colors)
+        return base_deck, base_sb, {"win_rate": 55.0}, ""
+
+    with patch("src.advisor.deck_builder.optimize_deck", side_effect=fake_optimize):
+        actions.import_deck(deck, [], pool_size=0)
+        ok, _, _, _ = actions.auto_optimize()
+
+    assert ok is True
+    assert seen["key"] == "WG"
+    assert seen["colors"] == ["W", "G", "B"]

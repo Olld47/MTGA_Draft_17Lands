@@ -189,9 +189,17 @@ class DeckActions:
                 "",
             )
         spells = [c for c in base_deck if "Land" not in c.get("types", [])]
-        deck_colors = get_strict_colors(spells)
+        # Rank colors by mana symbols across all spell copies (WUBRG breaks
+        # ties), so the archetype key matches the deck's actual color demand
+        # rather than whichever color appears first in WUBRG order.
+        from src.advisor.deck_builder import active_deck_colors
+        from src.mana_cost import mana_color_demand
+
+        deck_colors = active_deck_colors(mana_color_demand(spells))
         archetype_key = (
-            "".join(sorted(deck_colors[:2])) if deck_colors else "All Decks"
+            "".join(c for c in constants.CARD_COLORS if c in deck_colors[:2])
+            if deck_colors
+            else "All Decks"
         )
 
         final_deck, final_sb, final_stats, opt_note = optimize_deck(

@@ -45,8 +45,8 @@ jobs:
       DECKS: ${{ inputs.decks || '50000' }}
       SALT: ${{ inputs.salt }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v4.2.2
+      - uses: actions/setup-python@v5.6.0
         with:
           python-version: "3.12"
       - run: python -m pip install poetry==2.4.1
@@ -69,7 +69,7 @@ jobs:
       - name: Rate decks
         if: inputs.ratings
         run: poetry run python Tools/DeckScoreFit/quality.py --src . --decks decks.json.gz --games games.json.gz --dataset dataset.json.gz --set "$SET" --out "results/quality/$SET.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4.6.2
         with:
           name: features-${{ matrix.set }}
           path: results/
