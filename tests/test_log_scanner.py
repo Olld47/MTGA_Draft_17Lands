@@ -808,11 +808,48 @@ def test_read_log_lines_handles_lf_crlf_and_bare_cr(tmp_path):
 
 
 def test_read_log_lines_accepts_cr_only_log_after_resume(tmp_path):
-    """A bare-CR log is recognized when resuming from its own saved offset."""
+    """A bare-CR log resumes from a saved nonzero offset and reads the rest."""
     from src.log_scanner import read_log_lines
 
     path = tmp_path / "Player.log"
-    path.write_bytes(b"first\rsecond\r")
+    path.write_bytes(b"first\rsecond\rthird\r")
     first = list(read_log_lines(str(path), 0))
-    assert [line.strip() for line, _ in first] == ["first", "second"]
-    assert first[-1][1] == len(b"first\rsecond\r")
+    assert [line.strip() for line, _ in first] == ["first", "second", "third"]
+    saved = first[0][1]  # byte offset after the first CR-only record
+    assert saved == len(b"first\r")
+
+    resumed = list(read_log_lines(str(path), saved))
+    assert [line.strip() for line, _ in resumed] == ["second", "third"]
+    assert resumed[-1][1] == len(b"first\rsecond\rthird\r")
+
+
+def test_read_log_lines_bounded_chunks_on_large_cr_only_log(tmp_path):
+    """A large CR-only log is consumed incrementally, not loaded as one blob."""
+    from src.log_scanner import read_log_lines
+
+    path = tmp_path / "Player.log"
+    records = [f"record-{i:05d}".encode() + b"\r" for i in range(4000)]
+    path.write_bytes(b"".join(records))
+
+    rows = list(read_log_lines(str(path), 0))
+    assert len(rows) == len(records)
+    assert rows[0][0].strip() == "record-00000"
+    assert rows[-1][1] == path.stat().st_size
+
+    resumed = list(read_log_lines(str(path), rows[1999][1]))
+    assert [line.strip() for line, _ in resumed] == [
+        f"record-{i:05d}" for i in range(2000, 4000)
+    ]
+
+
+def test_read_log_lines_handles_separators_across_chunk_boundaries(tmp_path, monkeypatch):
+    """CRLF and bare CR split across reads are delivered as single records."""
+    import src.log_scanner as scanner
+
+    path = tmp_path / "Player.log"
+    path.write_bytes(b"a\r\nb\rc\nd\r\ne\n")
+    monkeypatch.setattr(scanner, "READ_CHUNK_SIZE", 1)
+
+    rows = list(scanner.read_log_lines(str(path), 0))
+    assert [line.strip() for line, _ in rows] == ["a", "b", "c", "d", "e"]
+    assert rows[-1][1] == path.stat().st_size

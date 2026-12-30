@@ -12,6 +12,7 @@ sideboard. Snow-covered basics and Wastes are cards of the pool like any other.
 """
 
 from collections import Counter
+from types import MappingProxyType
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Dict, Iterable, List, Mapping, Tuple
 
@@ -49,6 +50,31 @@ def is_free_land(name: str) -> bool:
     """Whether a Limited deck may have any number of these. constants.BASIC_LANDS
     also lists the snow-covered basics and Wastes, which must be in the pool."""
     return name in _FREE_LAND_COLORS
+
+
+class _FrozenList(list):
+    """A list that compares and iterates like a list but rejects mutation."""
+
+    def _readonly(self, *args, **kwargs):
+        raise TypeError("Deck snapshot is immutable")
+
+    __setitem__ = __delitem__ = append = extend = insert = pop = remove = clear = (
+        _readonly
+    )
+    sort = reverse = __iadd__ = __imul__ = _readonly
+
+
+def _freeze(value):
+    """Recursively freeze a card dict so callers cannot mutate a Deck snapshot."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({k: _freeze(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return _FrozenList(_freeze(v) for v in value)
+    if isinstance(value, tuple):
+        return tuple(_freeze(v) for v in value)
+    if isinstance(value, set):
+        return frozenset(_freeze(v) for v in value)
+    return value
 
 
 def _free_land(name: str) -> Dict:
@@ -106,6 +132,16 @@ class Deck:
     main: Tuple[Dict, ...] = ()
     sideboard: Tuple[Dict, ...] = ()
     build_context: "BuildContext | None" = None
+
+    def __post_init__(self):
+        # Freeze every snapshot entry on construction so a caller mutating a
+        # returned card dict cannot alter the deck other threads are reading.
+        object.__setattr__(
+            self, "main", tuple(_freeze(c) for c in self.main)
+        )
+        object.__setattr__(
+            self, "sideboard", tuple(_freeze(c) for c in self.sideboard)
+        )
 
     @classmethod
     def from_lists(

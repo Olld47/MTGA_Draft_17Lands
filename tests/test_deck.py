@@ -258,3 +258,27 @@ def test_color_pips_prefer_the_colors_an_imported_build_was_scored_in():
 
     assert deck.stats().color_pips["U"] == 2
     assert deck.stats().color_pips["G"] == 0
+
+
+def test_deck_snapshots_reject_in_place_mutation():
+    """Callers holding Deck.main / Deck.sideboard cards cannot mutate the deck."""
+    import pytest
+
+    source = [
+        {"name": "Bear", "count": 1, "cmc": 2, "types": ["Creature"], "colors": ["G"]},
+        {"name": "Forest", "count": 17, "cmc": 0, "types": ["Land", "Basic"], "colors": ["G"]},
+    ]
+    deck = Deck.from_lists(source)
+    card = deck.main[0]
+
+    with pytest.raises(TypeError):
+        card["count"] = 99
+    with pytest.raises(TypeError):
+        card["colors"].append("U")
+    with pytest.raises(TypeError):
+        card["types"][0] = "Artifact"
+
+    # An edit still returns a new Deck with the requested change.
+    updated = deck.move_to_sideboard("Bear", 1)
+    assert updated.size == 17
+    assert counts(updated.sideboard) == {"Bear": 1}

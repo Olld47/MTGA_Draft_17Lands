@@ -375,3 +375,41 @@ def test_complete_retires_live_state_keeps_recap_and_saves(tmp_path):
     assert fresh.current_pack == 0
     assert fresh.taken_cards == ["1000", "1001", "1002"]
     assert fresh.draft_label == "PremierDraft"
+
+
+def test_load_resets_offsets_from_legacy_text_mode_state(tmp_path):
+    """Pre-byte-offset state files held opaque text tell() cookies; reset them
+    so the binary reader re-scans instead of seeking to a wrong byte."""
+    from pathlib import Path
+
+    state_path = Path(_state_path(tmp_path))
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(
+        json.dumps(
+            {
+                "draft_type": constants.LIMITED_TYPES_DICT["PremierDraft"],
+                "draft_sets": ["MSH"],
+                "event_string": "PremierDraft_MSH_20260731",
+                "current_draft_id": "draft_abc",
+                "search_offset": 1111,
+                "pick_offset": 2222,
+                "pack_offset": 3333,
+                "pool_offset": 4444,
+                "file_size": 6666,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    restored = DraftSession(state_path)
+    assert restored.load() is True
+    assert restored.search_offset == 0
+    assert restored.pick_offset.position == 0
+    assert restored.pack_offset.position == 0
+    assert restored.pool_offset.position == 0
+    assert restored.file_size == 6666
+    assert restored.current_draft_id == "draft_abc"
+
+    restored.save()
+    saved = json.loads(state_path.read_text(encoding="utf-8"))
+    assert saved["offset_encoding"] == "bytes"

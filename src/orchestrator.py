@@ -205,17 +205,18 @@ class DraftOrchestrator(threading.Thread):
                 self._force_full_scan_event.clear()
 
             # The loading overlay of a requested scan stays up until a refresh,
-            # so send one even if the scan finds nothing or fails.
-            refresh = force
+            # so send exactly one even if the scan finds nothing or fails.
+            refreshed = False
             try:
                 log_changed = self.check_for_updates(force=force)
                 if log_changed or self._force_math_event.is_set():
                     self._force_math_event.clear()
                     self.update_queue.put(RefreshMessage())
+                    refreshed = True
             except Exception as e:
                 logger.error(f"Logic Step Error: {e}")
 
-            if refresh:
+            if force and not refreshed:
                 self.update_queue.put(RefreshMessage())
 
     def check_for_updates(self, force=False):
