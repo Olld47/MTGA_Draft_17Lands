@@ -380,7 +380,7 @@ def _remove_source(cover, mask):
 
 
 @njit(cache=True)
-def _add_fetches(deck, order, start, seen, taken, fetches, count, cover):
+def _add_fetches(deck, order, start, seen, taken, buf, count, cover):
     """How many drawn fetches can produce each color combination?
 
     For any subset of fetches, only their own tap abilities and distinct legal
@@ -392,7 +392,7 @@ def _add_fetches(deck, order, start, seen, taken, fetches, count, cover):
     # A lone fetch has no competition for targets. Union the remaining colors
     # directly, leaving the mask at -1 if the fetch has no way to make mana.
     if count == 1:
-        idx = fetches[0]
+        idx = buf.fetches[0]
         mask = deck.direct_mana[idx]
         types = deck.fetch_types[idx]
         for j in range(len(order)):
@@ -411,7 +411,7 @@ def _add_fetches(deck, order, start, seen, taken, fetches, count, cover):
         bound.fill(0)
         for i in range(count):
             if subset & (1 << i):
-                idx = fetches[i]
+                idx = buf.fetches[i]
                 types |= deck.fetch_types[idx]
                 _add_source(bound, deck.direct_mana[idx])
             else:
@@ -434,7 +434,7 @@ def _add_fetches(deck, order, start, seen, taken, fetches, count, cover):
 
 
 @njit(cache=True)
-def _land_cover(deck, order, start, seen, land_draws, skip, taken, fetches, cover):
+def _land_cover(deck, order, start, seen, land_draws, skip, taken, buf, cover):
     """The cover of the first `land_draws` lands drawn, leaving out position
     `skip` (-1: none). Fetch targets exclude all `seen` cards drawn and the
     one at position `taken` (-1: none)."""
@@ -445,12 +445,12 @@ def _land_cover(deck, order, start, seen, land_draws, skip, taken, fetches, cove
             continue
         idx = order[j]
         if deck.fetch_types[idx]:
-            fetches[count] = idx
+            buf.fetches[count] = idx
             count += 1
         elif deck.is_land[idx]:
             _add_source(cover, deck.mana_produced[idx])
     if count:
-        _add_fetches(deck, order, start, seen, taken, fetches, count, cover)
+        _add_fetches(deck, order, start, seen, taken, buf, count, cover)
 
 
 @njit(cache=True)
@@ -484,7 +484,7 @@ def _can_pay(card, deck, n_src, cover, paid):
 
 
 @njit(cache=True, inline="always")
-def _collect_sources(deck, order, start, seen, turn, fetches, previous, cover):
+def _collect_sources(deck, order, start, seen, turn, buf):
     """Fill the color cover and return usable mana, capped at one land per turn.
 
     A ramp spell must be individually payable from the previous turn's lands.
@@ -492,7 +492,8 @@ def _collect_sources(deck, order, start, seen, turn, fetches, previous, cover):
     reserving colors across payments or modeling earlier ramp chains. Filters
     add a color option but no extra mana.
     """
-    _land_cover(deck, order, start, seen, seen, -1, -1, fetches, cover)
+    previous, cover = buf.previous, buf.cover
+    _land_cover(deck, order, start, seen, seen, -1, -1, buf, cover)
     usable = min(cover[0], turn)
     remaining = -1
     for j in range(start, start + seen - 1):
@@ -500,7 +501,7 @@ def _collect_sources(deck, order, start, seen, turn, fetches, previous, cover):
         if (deck.is_ramp[idx] or deck.is_filter[idx]) and deck.costs[idx] < turn:
             if remaining < 0:
                 _land_cover(
-                    deck, order, start, seen, seen - 1, -1, -1, fetches, previous
+                    deck, order, start, seen, seen - 1, -1, -1, buf, previous
                 )
                 remaining = min(previous[0], turn - 1)
             if _can_pay(idx, deck, remaining, previous, -1):
@@ -557,14 +558,13 @@ def _same_land(deck, a, b):
 
 
 @njit(cache=True)
-def _pays_with(
-    cards, n_cards, deck, order, turn, now, option,
-    ramp_masks, ramp_is_filter, n_ramp, n_extra, earlier, cover,
-):
+def _pays_with(cards, n_cards, deck, order, turn, now, option, buf, n_ramp, n_extra):
     """Can one of the first n_cards `cards` be paid on `turn` with the land at
     position `now` (-1: none) played this turn, making mana by `option` (see
     _next_option)? `earlier` holds the cover of the other lands drawn by the
     previous turn, which give up to `turn - 1` mana; ramp adds n_extra more."""
+    ramp_masks, ramp_is_filter = buf.ramp_masks, buf.ramp_is_filter
+    earlier, cover = buf.earlier, buf.cover
     usable = min(earlier[0], turn - 1) + n_extra
     mask = -1
     if now >= 0:
@@ -599,7 +599,7 @@ def _pays_with(
 @njit(cache=True)
 def _can_cast_tapped(
     cards, n_cards, deck, order, start, seen, target_seen, turn,
-    ramp_masks, ramp_is_filter, n_ramp, n_extra, fetches, base, earlier, cover,
+    buf, n_ramp, n_extra,
 ):
     """
     True if one of the first n_cards `cards` can be paid for on `turn`, when `seen` cards (from
@@ -613,6 +613,9 @@ def _can_cast_tapped(
     generic mana, directly or through a filter. `ramp_masks` holds n_ramp
     further sources, which add n_extra mana (filters add a color but no mana).
     """
+    base = buf.base
+    ramp_masks, ramp_is_filter = buf.ramp_masks, buf.ramp_is_filter
+    earlier, cover = buf.earlier, buf.cover
     last = start + seen - 1  # this turn's draw
     # Skip a pass whose lands can't reach the cheapest cost
     early = 0
@@ -656,7 +659,7 @@ def _can_cast_tapped(
             if played < 0 or (option < 0 and not deck.fetch_types[played]):
                 if base[0] < 0:
                     _land_cover(
-                        deck, order, start, target_seen, seen - 1, -1, -1, fetches, base
+                        deck, order, start, target_seen, seen - 1, -1, -1, buf, base
                     )
                 earlier[:] = base
                 if start <= now < last:
@@ -664,11 +667,10 @@ def _can_cast_tapped(
             else:
                 taken = option if option >= 0 else -1
                 _land_cover(
-                    deck, order, start, target_seen, seen - 1, now, taken, fetches, earlier
+                    deck, order, start, target_seen, seen - 1, now, taken, buf, earlier
                 )
             if _pays_with(
-                cards, n_cards, deck, order, turn, now, option,
-                ramp_masks, ramp_is_filter, n_ramp, n_extra, earlier, cover,
+                cards, n_cards, deck, order, turn, now, option, buf, n_ramp, n_extra
             ):
                 return True
             if played < 0:
@@ -704,15 +706,14 @@ def _tapped_drawn(deck, order, start, seen, turn):
 
 
 @njit(cache=True)
-def _castable_tapped(deck, order, start, seen, turn, fetches, previous, cover, work):
+def _castable_tapped(deck, order, start, seen, turn, buf):
     """_castable_on_turn with a tapped land drawn. `work` is a Workspace.
 
     Ramp is deployed as in _collect_sources, but must be castable on the
     previous turn with that turn's land drops, and its budget is the lands
     usable then.
     """
-    ramp_masks, ramp_is_filter = work.ramp_masks, work.ramp_is_filter
-    cards, base = work.cards, work.base
+    cards = buf.cards
     n_ramp = 0
     n_extra = 0
     remaining = -1
@@ -729,11 +730,11 @@ def _castable_tapped(deck, order, start, seen, turn, fetches, previous, cover, w
                 and deck.costs[idx] <= remaining
                 and _can_cast_tapped(
                     cards, 1, deck, order, start, seen - 1, seen, turn - 1,
-                    ramp_masks, ramp_is_filter, 0, 0, fetches, base, previous, cover,
+                    buf, 0, 0,
                 )
             ):
-                ramp_masks[n_ramp] = deck.mana_produced[idx]
-                ramp_is_filter[n_ramp] = deck.is_filter[idx]
+                buf.ramp_masks[n_ramp] = deck.mana_produced[idx]
+                buf.ramp_is_filter[n_ramp] = deck.is_filter[idx]
                 n_extra += deck.is_ramp[idx]
                 n_ramp += 1
                 remaining -= deck.costs[idx]
@@ -745,13 +746,12 @@ def _castable_tapped(deck, order, start, seen, turn, fetches, previous, cover, w
             cards[n_cards] = idx
             n_cards += 1
     return _can_cast_tapped(
-        cards, n_cards, deck, order, start, seen, seen, turn,
-        ramp_masks, ramp_is_filter, n_ramp, n_extra, fetches, base, previous, cover,
+        cards, n_cards, deck, order, start, seen, seen, turn, buf, n_ramp, n_extra
     )
 
 
 @njit(cache=True)
-def _castable(deck, order, start, seen, turn, fetches, previous, cover, tapped, work):
+def _castable(deck, order, start, seen, turn, buf, tapped):
     """Return whether a spell of this turn's mana value is drawn and castable.
     With `tapped` false, every land counts as entering untapped."""
     has_drop = False
@@ -763,9 +763,10 @@ def _castable(deck, order, start, seen, turn, fetches, previous, cover, tapped, 
     if not has_drop:
         return False, False
 
-    usable = _collect_sources(deck, order, start, seen, turn, fetches, previous, cover)
+    usable = _collect_sources(deck, order, start, seen, turn, buf)
     if usable < turn:
         return True, False
+    cover = buf.cover
     for j in range(start, start + seen):
         idx = order[j]
         if (
@@ -776,38 +777,46 @@ def _castable(deck, order, start, seen, turn, fetches, previous, cover, tapped, 
             # Tapped lands only take options away, so this is also a bound
             # when they are counted.
             if tapped and _tapped_drawn(deck, order, start, seen, turn):
-                return True, _castable_tapped(
-                    deck, order, start, seen, turn, fetches, previous, cover, work
-                )
+                return True, _castable_tapped(deck, order, start, seen, turn, buf)
             return True, True
     return True, False
 
 
-class Workspace(NamedTuple):
-    """Buffers for counting tapped lands, allocated once per simulation."""
+class SimBuffers(NamedTuple):
+    """All scratch buffers used by the njit kernels, allocated once per run.
 
-    ramp_masks: np.ndarray  # int32[MAX_SOURCES] ramp deployed the turn before
-    ramp_is_filter: np.ndarray  # bool[MAX_SOURCES]
-    cards: np.ndarray  # int64[deck size] spells to cast
-    base: np.ndarray  # int32[32] a cover
+    Grouping them keeps the kernel signatures short while preserving mutable
+    arrays that numba can write in place without allocating per draw.
+    """
+
+    fetches: np.ndarray        # int32[MAX_SOURCES] fetch land indices
+    previous: np.ndarray       # int32[32] previous-turn color cover
+    cover: np.ndarray          # int32[32] current color cover
+    ramp_masks: np.ndarray     # int32[MAX_SOURCES] ramp deployed last turn
+    ramp_is_filter: np.ndarray # bool[MAX_SOURCES]
+    cards: np.ndarray          # int64[deck size] spells to cast
+    base: np.ndarray           # int32[32] a cover
+    earlier: np.ndarray        # int32[32] cover of earlier lands
 
 
 @njit(cache=True)
-def _workspace(n):
-    return Workspace(
+def _buffers(n):
+    return SimBuffers(
+        np.empty(MAX_SOURCES, dtype=np.int32),
+        np.empty(32, dtype=np.int32),
+        np.zeros(32, dtype=np.int32),
         np.empty(MAX_SOURCES, dtype=np.int32),
         np.zeros(MAX_SOURCES, dtype=np.bool_),
         np.empty(n, dtype=np.int64),
+        np.empty(32, dtype=np.int32),
         np.empty(32, dtype=np.int32),
     )
 
 
 @njit(cache=True)
-def _castable_on_turn(deck, order, start, seen, turn, fetches, previous, cover):
+def _castable_on_turn(deck, order, start, seen, turn, buf):
     """Return whether a spell of this turn's mana value is drawn and castable."""
-    return _castable(
-        deck, order, start, seen, turn, fetches, previous, cover, True, _workspace(len(order))
-    )
+    return _castable(deck, order, start, seen, turn, buf, True)
 
 
 @njit(cache=True)
@@ -827,10 +836,7 @@ def _run_fast_monte_carlo(deck, iterations, seed=0):
     total_kept_cards = 0
 
     deck_indices = np.arange(is_land.shape[0])
-    fetches = np.empty(MAX_SOURCES, dtype=np.int32)
-    previous = np.empty(32, dtype=np.int32)
-    cover = np.zeros(32, dtype=np.int32)
-    work = _workspace(is_land.shape[0])
+    buf = _buffers(is_land.shape[0])
 
     for _ in range(iterations):
         np.random.shuffle(deck_indices)
@@ -870,25 +876,17 @@ def _run_fast_monte_carlo(deck, iterations, seed=0):
             flood_t5 += 1
 
         # Castability: each pip needs its own source of a matching color
-        _, c2 = _castable(
-            deck, deck_indices, start_ptr, kept_size + 1, 2, fetches, previous, cover,
-            True, work,
-        )
+        _, c2 = _castable(deck, deck_indices, start_ptr, kept_size + 1, 2, buf, True)
         has_3_drop, c3 = _castable(
-            deck, deck_indices, start_ptr, kept_size + 2, 3, fetches, previous, cover,
-            True, work,
+            deck, deck_indices, start_ptr, kept_size + 2, 3, buf, True
         )
-        _, c4 = _castable(
-            deck, deck_indices, start_ptr, kept_size + 3, 4, fetches, previous, cover,
-            True, work,
-        )
+        _, c4 = _castable(deck, deck_indices, start_ptr, kept_size + 3, 4, buf, True)
 
         # Color screw: enough lands and a 3-drop in hand, but none castable,
         # and tapped lands aren't the reason
         if t3_lands >= 3 and has_3_drop and not c3:
             _, untapped_c3 = _castable(
-                deck, deck_indices, start_ptr, kept_size + 2, 3,
-                fetches, previous, cover, False, work,
+                deck, deck_indices, start_ptr, kept_size + 2, 3, buf, False
             )
             if not untapped_c3:
                 color_screw_t3 += 1
