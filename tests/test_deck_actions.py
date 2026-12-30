@@ -344,3 +344,30 @@ def test_auto_optimize_picks_archetype_by_mana_symbols(actions):
     assert ok is True
     assert seen["key"] == "WG"
     assert seen["colors"] == ["W", "G", "B"]
+
+
+def test_deck_actions_is_backed_by_an_immutable_deck_snapshot(actions):
+    """Production custom-deck state goes through the shared Deck model: a
+    caller holding deck_list rows cannot mutate the underlying snapshot."""
+    from src.deck import Deck
+    import pytest
+
+    actions.import_deck([_card("Bear", 2, 2, ["Creature"], ["G"])], [], pool_size=0)
+    assert isinstance(actions.deck, Deck)
+    assert actions.deck.size == 2
+
+    rows = actions.deck_list
+    with pytest.raises(TypeError):
+        rows[0]["count"] = 99
+    assert actions.deck.size == 2
+    assert actions.deck_list[0]["count"] == 2
+
+
+def test_snow_basics_and_wastes_never_enter_the_sideboard(actions):
+    """constants.BASIC_LANDS includes snow basics and Wastes, which are
+    drafted cards but still must not be added to the sideboard."""
+    for name in ("Snow-Covered Plains", "Wastes"):
+        actions.import_deck([_card(name, 1, 0, ["Land", "Basic"])], [], pool_size=1)
+        actions.move_card(name, to_sideboard=True)
+        assert actions.deck_list == []
+        assert actions.sb_list == []

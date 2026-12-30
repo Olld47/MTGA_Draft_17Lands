@@ -227,6 +227,12 @@ class Deck:
         deck = replace(self, main=main, sideboard=sideboard)
         return deck if deck.spells == self.spells else replace(deck, build_context=None)
 
+    def add_free_land(self, name: str, count: int = 1) -> "Deck":
+        """Add generated basics to the main deck, even if the pool has none."""
+        if not is_free_land(name) or count <= 0:
+            return self
+        return self._with_sides(_add(self.main, _free_land(name), count), self.sideboard)
+
     def move_to_main(self, name: str, count: int = 1) -> "Deck":
         """This deck with count copies moved to the main deck, or this same deck
         if the sideboard has fewer."""
