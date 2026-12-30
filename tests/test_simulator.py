@@ -112,14 +112,12 @@ def test_green_dork_cannot_fix_blue_spells():
 
 def _cast_with_fixed_order(deck, seen, turn):
     import numpy as np
-    from src.advisor.simulator import _castable_on_turn, MAX_SOURCES
+    from src.advisor.simulator import _buffers, _castable_on_turn
 
     arrays = _parse_deck_to_arrays(deck)
     return _castable_on_turn(
         arrays, np.arange(len(arrays.is_land)), 0, seen, turn,
-        np.zeros(MAX_SOURCES, dtype=np.int32),
-        np.zeros(32, dtype=np.int32),
-        np.zeros(32, dtype=np.int32),
+        _buffers(len(arrays.is_land)),
     )
 
 

@@ -63,6 +63,10 @@ list and its timestamp so the next startup tries again. A successful refresh
 fills missing dates and formats while retaining custom set and bonus sheet
 mappings. Sets listed only on Scryfall remain available on release day.
 
+
+### Set list
+
+
 ### A. Card Ratings Endpoint
 
 - **URL:** `https://www.17lands.com/api/card_data`

@@ -41,7 +41,6 @@ a schedule file.
 | `config.py` | Centralizes all configuration: API delays, retry logic, WAF cooldowns, and definition of the 26 tracked color archetypes. |
 | `events.py` | Resolves MTGpile's announced Arena schedule into supported 17Lands jobs. Owns the feed URL, staleness check, title→format mapping, and set-code resolution. Exports `fetch_event_calendar`, `build_event_calendar`, `get_scheduled_events`. |
 | `utils.py` | Houses the `APIClient`. Wraps `requests` with robust exponential backoff, automated HTTP 429/403 (Cloudflare WAF) cooldowns, random anti-bot jitter, and a local `.api_cache` system. |
-| `events.py` | Fetches MTGpile's schedule, resolves set names through Scryfall and supported 17Lands codes, and selects active event windows. |
 | `extract.py` | Handles all network requests. Responsible for downloading base card definitions, Scryfall community tags (`otags`), and 17Lands archetype-specific win rates. |
 | `transform.py` | The "Data Sanitizer." Merges Scryfall IDs with 17Lands `arena_id`s, guarantees all 32 archetypes are pre-initialized (even if data is missing), and formats the payload exactly to the desktop client's expectations. |
 | `load.py` | Writes the final `.json.gz` files using **Atomic Writes** (writing to a `.tmp` file, then utilizing OS-level replacement) to prevent dataset corruption. |
@@ -187,6 +186,12 @@ The manifest and payload are trusted through HTTPS and GitHub Pages. SHA-256 che
 GitHub Actions schedules the pipeline at 10:23 and 16:41 UTC. If the warehouse shows **DELAYED**, the last successful report is over 24 hours old. Check the **Daily Dataset ETL Pipeline** run history and whether Actions is enabled. To catch up after an interruption, run the workflow on `main` with **initialize_warehouse** off and verify the new `manifest.json` timestamp and active sets. The calendar's source date and the warehouse publication time can differ.
 
 When `manifest.json` is over 24 hours old, the desktop client checks `calendar.json` for events covering the current UTC date. It saves matching codes as `scheduled_sets` for the manual picker and protects those sets during cleanup. Only `active_sets` authorizes automatic downloads. A fresh manifest clears the temporary list. A missing or invalid calendar leaves the manifest in control.
+
+
+### Client download checks
+
+
+### Warehouse preservation and deployment
 
 
 ### Client download checks

@@ -18,8 +18,7 @@ from src.advisor.schema import Recommendation
 from src.advisor.deck_value import marginal_values
 from src import constants
 from src.card_data import CardData
-from src.card_logic import get_oracle_text
-from src.card_utils import get_functional_cmc, overall_win_rate
+from src.card_utils import get_functional_cmc, overall_win_rate, pair_stats, pair_win_rate
 from src.mana_cost import off_color_requirements
 from src.utils import normalize_color_string
 
@@ -64,6 +63,7 @@ class CastabilityParams:
     """Off-color discipline across the packs."""
 
     off_color_mult_p2: float = 0.3       # one multiplier for every off-color card
+    uncastable_double_pip_mult: float = 0.01  # double pip with <2 fixing
     double_pip_reason: str = "Uncastable (Double Pip)"
 
 
@@ -91,6 +91,9 @@ class EngineParams:
 ENGINE_PARAMS = EngineParams()
 
 
+logger = logging.getLogger(__name__)
+
+
 class DraftAdvisor:
     TOTAL_PICKS = 45
     BOMB_Z_SCORE = 1.5
@@ -107,9 +110,7 @@ class DraftAdvisor:
     # Nothing else asks what the pool is short of. Multipliers for creatures,
     # removal, 2-drops and fixing were removed once this was added: the decks
     # drafted without them were as good.
-    DECK_VALUE_WEIGHT = 1.0
     ESTIMATE_REASON = "Win rate estimated from average pick"
-    DOUBLE_PIP_REASON = "Uncastable (Double Pip)"
     # The last pick's values: the app refreshes advice more than once a pick.
     _deck_value_memo = (None, None, None)
 
@@ -277,8 +278,9 @@ class DraftAdvisor:
         """Move each recommendation by its card's value to the deck (in place).
 
         score + DECK_VALUE_WEIGHT × SD(scores) × z(value), with the SD and the
-        z taken over the pack's distinct cards. A pack whose cards all add the
-        same keeps its scores."""
+        z taken over the pack's distinct cards. A card can be left out of the
+        deck, so a value below zero counts as zero. A pack whose cards all add
+        the same keeps its scores."""
         scores = {}
         for rec in recommendations:
             scores.setdefault(rec.card_name, rec.contextual_score)
@@ -290,7 +292,7 @@ class DraftAdvisor:
             logger.warning(f"Deck value error: {e}")
             return
         values = {
-            name: value for name, value in values.items()
+            name: max(0.0, value) for name, value in values.items()
             if name in scores and isinstance(value, (int, float)) and math.isfinite(value)
         }
         if len(values) < 2:
@@ -390,7 +392,7 @@ class DraftAdvisor:
         # Without a printed cost the pip count is unknown; keep the one-pip guess.
         pips = len(off_color) if card.get("mana_cost") else 1
         if pips >= 2 and self.pool_metrics["fixing_count"] < 2:
-            return 0.01, ENGINE_PARAMS.castability.double_pip_reason
+            return ENGINE_PARAMS.castability.uncastable_double_pip_mult, ENGINE_PARAMS.castability.double_pip_reason
         # One multiplier for every other off-color card. With deck value in the
         # score, simulated drafts end with decks about as good as under the
         # splash and fixing rules it replaced (19 sets, 500 drafts each).
@@ -435,17 +437,22 @@ class DraftAdvisor:
             return 0.0
 
     def _calculate_base_score(self, card: Dict) -> float:
-        """The card's win rate in the lane's pair, or its overall one when the
-        pair has too few games, on the score scale."""
+        """The card's win rate in the lane's pair, or its overall one when it has
+        none there, on the score scale."""
         try:
-            stats = card.get("deck_colors", {})
-            global_wr = overall_win_rate(card)
-            arch_stats = stats.get(self.main_archetype, {})
-            arch_wr = float(arch_stats.get("gihwr", global_wr))
-            samples = int(arch_stats.get("samples", 0))
-            return self._score_from_wr(
-                arch_wr if arch_wr > 0 and samples >= 10 else global_wr
-            )
+            # "All Decks" is the dataset's overall bucket, whose 0% means
+            # unrated (estimates live in gihwr_estimate), not a measured zero.
+            # Only a real color pair can carry a measured 0% rate.
+            if len(self.main_archetype) == 2:
+                rate, _ = pair_stats(card, self.main_archetype)
+                wr = (
+                    pair_win_rate(card, self.main_archetype)
+                    if rate is not None
+                    else overall_win_rate(card)
+                )
+            else:
+                wr = overall_win_rate(card)
+            return self._score_from_wr(wr)
         except:
             return 0.0
 

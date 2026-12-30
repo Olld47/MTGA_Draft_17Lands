@@ -7,7 +7,6 @@ card_logic re-exports the advisor modules, and the advisor modules need these
 helpers, so keeping them here breaks the import cycle.
 """
 
-import copy
 import re
 import statistics
 from src import constants
@@ -19,6 +18,10 @@ from src import constants
 # experiments/2026-12-24-early-ratings).
 ESTIMATE_SDS_PER_PICK = 0.25
 ESTIMATE_AVERAGE_PICK = 4.5
+
+# A pair's win rate for a card counts half once it has this many games in hand.
+# Fitted on the same four sets.
+PAIR_RATE_GAMES = 1000.0
 
 
 def add_win_rate_estimates(card_ratings: dict) -> None:
@@ -58,6 +61,48 @@ def overall_win_rate(card: dict) -> float:
         or stats.get(constants.DATA_FIELD_GIHWR_ESTIMATE)
         or 0.0
     )
+
+
+def pair_stats(card: dict, colors: str) -> tuple:
+    """Pair (measured_rate, games) for a color pair, or (None, None) if absent.
+
+    A measured 0.0% rate is real evidence and distinct from a missing rate.
+    Older datasets keep the game count under "gih" instead of "samples".
+    """
+    # "All Decks" is the overall bucket: a 0% there means the card is unrated
+    # (its estimate lives in gihwr_estimate), not a measured pair result.
+    if colors == "All Decks" or len(colors) != 2:
+        return None, None
+    stats = card.get(constants.DATA_FIELD_DECK_COLORS, {}).get(colors) or {}
+    raw_rate = stats.get(constants.DATA_FIELD_GIHWR)
+    if raw_rate is None:
+        return None, None
+    games = stats.get("samples")
+    if games is None:
+        games = stats.get(constants.DATA_FIELD_GIH)
+    try:
+        return float(raw_rate), (None if games is None else float(games))
+    except (TypeError, ValueError):
+        return None, None
+
+
+def pair_win_rate(card: dict, colors: str) -> float:
+    """The card's shrunk GIH win rate in decks of a color pair, or 0 if absent.
+
+    With few games behind it a pair's rate is mostly luck, so it counts
+    n / (n + PAIR_RATE_GAMES) for n games in hand, and the card's overall rate
+    counts for the rest. A measured 0% rate is weighted too, not skipped.
+    Use pair_stats() to distinguish a measured 0% from absent pair data.
+    For scoring; show users the 17Lands field.
+    """
+    rate, games = pair_stats(card, colors)
+    if rate is None:
+        return 0.0
+    overall = overall_win_rate(card)
+    if not overall or games is None:
+        return rate
+    weight = games / (games + PAIR_RATE_GAMES)
+    return round(overall + weight * (rate - overall), 2)
 
 
 def get_functional_cmc(card: dict) -> int:
@@ -137,15 +182,17 @@ def get_functional_cmc(card: dict) -> int:
 
 
 def stack_cards(cards):
-    """Consolidates duplicates for UI display."""
+    """One entry per card name, with "count" saying how many copies there are.
+
+    Entries are shallow copies: "count" is theirs to change, but nested values
+    such as "deck_colors" are shared with the input and must not be edited."""
     stacked = {}
     for c in cards:
         name = c.get(constants.DATA_FIELD_NAME, "Unknown")
         if name not in stacked:
-            # Shallow copy: nested deck_colors/statistics stay shared, so
-            # callers do not pay to copy ~26 archetype dicts per card.
-            stacked[name] = dict(c)
-            stacked[name]["count"] = 1
+            # A deep copy would also copy every archetype's statistics, which
+            # made up most of the time the advisor took to score a pack.
+            stacked[name] = {**c, "count": 1}
         else:
             stacked[name]["count"] += 1
     return list(stacked.values())

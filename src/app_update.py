@@ -1,4 +1,5 @@
 import sys
+from functools import cached_property
 import json
 import urllib.request
 import ssl
@@ -17,9 +18,11 @@ class AppUpdate:
     def __init__(self):
         self.version: str = ""
         self.file_location: str = ""
-        self.context: ssl.SSLContext = ssl.create_default_context(
-            cafile=certifi.where()
-        )
+
+    @cached_property
+    def context(self) -> ssl.SSLContext:
+        """Loading the certificates is slow, so wait until a request needs them."""
+        return ssl.create_default_context(cafile=certifi.where())
 
     def retrieve_file_version(
         self, search_location: str = UPDATE_LATEST_URL

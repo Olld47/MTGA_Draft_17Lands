@@ -7,6 +7,7 @@ and managing the state of the current draft (packs, picks, event info).
 
 import os
 import json
+import re
 import logging
 import threading
 import time
@@ -47,6 +48,56 @@ INVENTORY_KEYS = ("DTO_InventoryInfo", "InventoryInfo")
 logger = create_logger()
 
 _dataset_selector = DatasetSelector()
+
+
+READ_CHUNK_SIZE = 64 * 1024
+_LINE_BREAKS = re.compile(rb"\r\n|\n|\r")
+
+
+def read_log_lines(path: str, offset: int):
+    """Yield each complete line after a byte offset, with the offset that follows it.
+
+    Reads bounded chunks instead of line-delimited iteration or tell(), so a
+    large CR-only Arena log neither spikes memory nor pays text-mode tell()
+    overhead on startup. Supports LF, CRLF and bare-CR records; a trailing CR
+    that could be half a CRLF write is left for the next scan unless the
+    preceding record was bare CR.
+    """
+    with open(path, "rb") as log:
+        log.seek(offset)
+        # A trailing CR could be half a CRLF write. Accept it only if the
+        # preceding record used bare CR, including when resuming a replay.
+        previous_cr = False
+        if offset:
+            log.seek(offset - 1)
+            previous_cr = log.read(1) == b"\r"
+            log.seek(offset)
+        pending = b""
+        while True:
+            chunk = log.read(READ_CHUNK_SIZE)
+            if not chunk:
+                # At EOF no later LF can arrive to complete a CRLF, so a
+                # trailing CR is a complete bare-CR separator.
+                if pending.endswith(b"\r"):
+                    line = pending[:-1].decode("utf-8", errors="replace")
+                    yield line + "\n", offset + len(pending)
+                return
+            data = pending + chunk
+            pos = 0
+            last = 0
+            for match in _LINE_BREAKS.finditer(data):
+                end = match.end()
+                # A trailing CR at the chunk boundary may be half of a CRLF.
+                if end == len(data) and data[match.start():end] == b"\r":
+                    break
+                record = data[last:match.start()]
+                separator = data[match.start():end]
+                previous_cr = separator == b"\r"
+                offset += end - last
+                last = end
+                pos = end
+                yield record.decode("utf-8", errors="replace") + "\n", offset
+            pending = data[last:]
 
 
 def strip_inventory(line: str) -> str:
@@ -268,17 +319,7 @@ class ArenaScanner:
         draft_id = ""
 
         try:
-            with open(self.arena_file, "r", encoding="utf-8", errors="replace") as log:
-                log.seek(offset)
-                while True:
-                    line = log.readline()
-                    if not line:
-                        break
-                    if not line.endswith("\n") and not line.endswith("\r"):
-                        break
-
-                    offset = log.tell()
-
+            for line, offset in read_log_lines(self.arena_file, offset):
                     with self.lock:
                         self.session.search_offset = offset
 
@@ -513,32 +554,26 @@ class ArenaScanner:
         offset = cursor.position
 
         try:
-            with open(self.arena_file, "r", encoding="utf-8", errors="replace") as log:
-                log.seek(offset)
-                while True:
-                    line = log.readline()
-                    if not line:
-                        break
-                    if not line.endswith("\n") and not line.endswith("\r"):
-                        break
+            # Binary iteration with accumulated byte offsets avoids tell() on a
+            # text file, which added seconds to startup on large logs; handles
+            # LF, CRLF and bare-CR Arena logs.
+            for line, current_pos in read_log_lines(self.arena_file, offset):
+                cursor.position = current_pos
 
-                    current_pos = log.tell()
-                    cursor.position = current_pos
+                if line.startswith("[UnityCrossThreadLogger]"):
+                    content = line[24:].strip()
+                    if content and content[0].isdigit() and (":" in content):
+                        self._last_seen_timestamp = content
 
-                    if line.startswith("[UnityCrossThreadLogger]"):
-                        content = line[24:].strip()
-                        if content and content[0].isdigit() and (":" in content):
-                            self._last_seen_timestamp = content
-
-                    start_idx = detect_string(line, search_strings)
-                    if start_idx != -1:
-                        self._write_draft_log(line)
-                        # Ensure we grab the start of the valid JSON dictionary
-                        json_start = line.find("{")
-                        if json_start != -1:
-                            yield line[json_start:]
-                        else:
-                            yield line[start_idx:]
+                start_idx = detect_string(line, search_strings)
+                if start_idx != -1:
+                    self._write_draft_log(line)
+                    # Ensure we grab the start of the valid JSON dictionary
+                    json_start = line.find("{")
+                    if json_start != -1:
+                        yield line[json_start:]
+                    else:
+                        yield line[start_idx:]
         except Exception as e:
             logger.error(f"Error scanning {search_strings}: {e}")
 

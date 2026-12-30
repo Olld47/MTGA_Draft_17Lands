@@ -59,7 +59,7 @@ def _upload_artifact_names(workflow_text):
     """Artifact names uploaded by jobs defined in one workflow file."""
     return set(
         re.findall(
-            r"uses:\s*actions/upload-artifact@v\d+(?:\.\d+)*\s*\n\s*with:\s*\n\s*name:\s*(\S+)",
+            r"uses:\s*actions/upload-artifact@[0-9a-f]{40}(?:\s*#\s*v\d+(?:\.\d+)*)?\s*\n\s*with:\s*\n\s*name:\s*(\S+)",
             workflow_text,
         )
     )
@@ -470,7 +470,7 @@ def test_pre_release_workflow_guards_its_deliberate_differences():
         "pre-release must trigger on a pre-v* tag"
     )
     assert "workflow_dispatch:" in pre
-    assert "softprops/action-gh-release@v3" in pre
+    assert re.search(r"uses:\s*softprops/action-gh-release@[0-9a-f]{40}\s*#\s*v3\.0\.0", pre)
     assert "prerelease: true" in pre
     assert "pre-v{version}" in pre
     assert "body_path: release_body.md" in pre

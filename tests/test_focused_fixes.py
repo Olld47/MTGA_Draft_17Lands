@@ -88,7 +88,7 @@ class TestFilterFixing:
     @staticmethod
     def _cast_turn_3(forests, spell_cost):
         import numpy as np
-        from src.advisor.simulator import MAX_SOURCES, _castable_on_turn
+        from src.advisor.simulator import _buffers, _castable_on_turn
 
         forest = {"name": "Forest", "count": forests, "types": ["Land"],
                   "colors": ["G"]}
@@ -100,10 +100,7 @@ class TestFilterFixing:
         a = _parse_deck_to_arrays([forest, prism, spell, filler])
         # On the play: the opening hand plus two draws by turn 3
         return _castable_on_turn(
-            a, np.arange(len(a.is_land)), 0, 9, 3,
-            np.zeros(MAX_SOURCES, dtype=np.int32),
-            np.zeros(32, dtype=np.int32),
-            np.zeros(32, dtype=np.int32),
+            a, np.arange(len(a.is_land)), 0, 9, 3, _buffers(len(a.is_land))
         )
 
     def test_prism_adds_no_mana(self):

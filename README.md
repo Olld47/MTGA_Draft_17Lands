@@ -234,6 +234,12 @@ If a draft starts before its dataset is available, open **Datasets**, enter the 
 ### Manual Dataset Download Failures
 
 
+### Dataset Sync Rejections
+
+
+### Manual Dataset Download Failures
+
+
 ---
 
 ## Development & Documentation
@@ -296,6 +302,7 @@ Pytest sets `MTGA_DRAFT_TOOL_CONFIG_DIR` to a temporary directory before importi
 the app. This keeps test preferences separate from both the checkout's `config.json`
 and the installed app's settings. Scanner tests also use a temporary draft state file.
 
+
 ```bash
 poetry run pytest tests/
 poetry run pytest tests/ --cov=src
@@ -317,15 +324,14 @@ and 3.14 on Linux, macOS and Windows every Sunday at 08:17 UTC. Weekly runs also
 audit Python and JavaScript dependencies. CI can be dispatched manually with
 `full_matrix=true` to run the same extended checks on a branch.
 
-Before releasing, run **Build & Publish Release** on the release branch with
-**publish disabled** (the default). This runs all nine Python combinations,
-JavaScript tests, dependency audits, and builds and smoke-tests the three platform
-packages without publishing. The same checks gate automatic publication after
-merging to `main` or `master`. If GitHub-hosted macOS runners are unavailable,
-use the workflow's `local_macos` option with a registered macOS ARM64 runner
-labeled `mtga-release` and preinstalled Python 3.12, 3.13 and 3.14 in the runner
-tool cache. To recover publication after merge, dispatch the workflow on the
-merged branch with both `local_macos` and `publish` enabled.
+Releases are cut by tag, not by merging to `main` or `master`. Bump the desktop
+version with `bump_desktop_version.py <X.Y.Z>` (single source:
+`desktop/src-tauri/tauri.conf.json`), commit, then push a `v<X.Y.Z>` tag to
+trigger **Build & Publish Release**, or a `pre-v<X.Y.Z>` tag for a pre-release.
+Both workflows call `build-desktop-macos.yml` and `build-desktop-windows.yml`,
+create a draft release, upload assets and then publish it. To re-run a failed
+publish against an existing tag, dispatch the corresponding workflow with no
+inputs (the tag comes from the checkout).
 
 ### Automated Releases & Version Management
 

@@ -4,6 +4,7 @@ Metadata management for Magic sets and 17Lands compatibility.
 """
 
 import datetime
+from functools import cached_property
 import json
 import re
 import ssl
@@ -122,12 +123,16 @@ def shift_date(start_date, shifted_days, string_format, next_dow=None):
 
 
 class LimitedSets:
+    @cached_property
+    def context(self) -> ssl.SSLContext:
+        """Loading certificates is slow, so wait until a request needs them."""
+        return ssl.create_default_context(cafile=certifi.where())
+
     def __init__(self, sets_file_location: str = TEMP_LIMITED_SETS):
         self.sets_file_location = sets_file_location
         self.limited_sets = SetDictionary()
         self.sets_scryfall = SetDictionary()
         self.sets_17lands = SetDictionary()
-        self.context = ssl.create_default_context(cafile=certifi.where())
 
     def retrieve_limited_sets(self) -> SetDictionary:
         self.limited_sets, _ = self.read_sets_file()

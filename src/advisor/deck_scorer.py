@@ -6,8 +6,8 @@ Evaluates pool strength, calculates holistic power scores, and identifies top la
 from math import comb, exp
 
 from src import constants
-from src.card_utils import overall_win_rate
 from src.advisor.mana_base import ManaSourceAnalyzer
+from src.card_utils import overall_win_rate, pair_win_rate
 from src.utils import normalize_color_string
 from src.sealed_logic import HeuristicEvaluator
 
@@ -46,7 +46,7 @@ def get_card_rating(card, colors, metrics=None, tier_data=None):
     arch_key = normalize_color_string(
         "".join(colors) if len(colors) <= 2 else "".join(colors[:2])
     )
-    arch_wr = float(stats.get(arch_key, {}).get("gihwr") or 0.0)
+    arch_wr = pair_win_rate(card, arch_key)
 
     if arch_wr > 30.0 and global_wr > 30.0:
         return (arch_wr * 0.7) + (global_wr * 0.3)
@@ -168,7 +168,7 @@ def deck_features(
     colors are all the deck's colors, and splash_colors the ones among them
     that are a splash. The rest are its main colors.
     """
-    global_mean, global_std = metrics.get_metrics("All Decks", "gihwr")
+    global_mean, global_std = metrics.get_metrics("All Decks", constants.DATA_FIELD_GIHWR_ESTIMATE)
     if global_mean == 0.0:
         global_mean = 54.0
     if global_std == 0.0:
@@ -190,8 +190,7 @@ def deck_features(
         # rates also carry how well the pair does as a whole, and between
         # builds of different pairs the score over-rewarded that. A card with
         # no overall rate falls back to get_card_rating().
-        stats = card.get("deck_colors", {}).get("All Decks", {})
-        overall = float(stats.get("gihwr") or 0.0)
+        overall = overall_win_rate(card)
         if overall > 30.0:
             return overall
         return get_card_rating(card, [arch_key], metrics, tier_data)

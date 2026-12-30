@@ -53,6 +53,7 @@ type Card = {
   name: string // Sanitized English name
   cmc: number // Base Converted Mana Cost
   mana_cost: string // Raw string (e.g., "{1}{W}{U}")
+  count?: number // Copies in a stacked entry
   types: string[] // Supertypes: ["Creature", "Artifact"]
   colors: string[] // ["W", "U"] (Sorted WUBRG!)
   tags: string[] // Scryfall semantic roles: ["removal", "fixing_ramp"]
@@ -61,7 +62,10 @@ type Card = {
       gihwr: number // Games in Hand Win Rate (0.0 - 100.0)
       alsa: number // Average Last Seen At (1.0 - 15.0)
       iwd: number // Improvement When Drawn
-      samples: number // Sample size for statistical confidence
+      samples?: number // Games in hand
+      gih?: number // Legacy count
+      ata?: number // Average pick
+      gihwr_estimate?: number // All Decks scoring estimate
     }
   }
 }

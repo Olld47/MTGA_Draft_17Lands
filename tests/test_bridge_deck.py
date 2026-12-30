@@ -257,6 +257,7 @@ def test_add_and_remove_basic(env):
     assert "Basic" in plains["types"]
 
     session.remove_basic("Plains")
+    plains = next(c for c in session.deck_list if c["name"] == "Plains")
     assert plains["count"] == 1
     session.remove_basic("Plains")
     assert session.deck_list == []

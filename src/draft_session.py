@@ -151,10 +151,21 @@ class DraftSession:
                 # restored pool. file_size makes the truncation check in
                 # draft_start_search work across restarts (a recreated log is
                 # smaller than the saved size → full clear_draft(True)).
-                self.search_offset = state.get("search_offset", 0)
-                self.pick_offset.position = state.get("pick_offset", 0)
-                self.pack_offset.position = state.get("pack_offset", 0)
-                self.pool_offset.position = state.get("pool_offset", 0)
+                # Older state files stored text-mode tell() cookies, which are
+                # not portable to the byte offsets read_log_lines() now uses.
+                # Dating the encoding lets us re-scan those logs safely instead
+                # of seeking to an arbitrary byte position.
+                byte_offsets = state.get("offset_encoding") == "bytes"
+                self.search_offset = state.get("search_offset", 0) if byte_offsets else 0
+                self.pick_offset.position = (
+                    state.get("pick_offset", 0) if byte_offsets else 0
+                )
+                self.pack_offset.position = (
+                    state.get("pack_offset", 0) if byte_offsets else 0
+                )
+                self.pool_offset.position = (
+                    state.get("pool_offset", 0) if byte_offsets else 0
+                )
                 self.file_size = state.get("file_size", 0)
 
                 if self.draft_type != constants.LIMITED_TYPE_UNKNOWN:
@@ -196,6 +207,7 @@ class DraftSession:
                 "current_picked_pick": self.current_picked_pick,
                 "draft_history": self.draft_history,
                 "draft_start_time": self.draft_start_time,
+                "offset_encoding": "bytes",
                 "search_offset": self.search_offset,
                 "pick_offset": self.pick_offset.position,
                 "pack_offset": self.pack_offset.position,

@@ -40,3 +40,18 @@ def test_get_sideboard_leaves_the_pool_and_deck_unchanged():
 
     assert [(c["name"], c["count"]) for c in sideboard] == [("Bear", 2), ("Elf", 1)]
     assert (pool, deck) == before
+
+
+def test_pair_win_rate_shrinks_a_measured_zero_percent():
+    """A measured 0% pair rate is evidence, not a missing value."""
+    from src.card_utils import pair_stats, pair_win_rate
+
+    card = _card("Bear")
+    card["deck_colors"] = {
+        "All Decks": {"gihwr": 60.0},
+        "WG": {"gihwr": 0.0, "samples": 500},
+    }
+    assert pair_stats(card, "WG") == (0.0, 500.0)
+    assert pair_win_rate(card, "WG") == 40.0  # 60 + 500/1500 * (0 - 60)
+    assert pair_stats(card, "UB") == (None, None)
+    assert pair_win_rate(card, "UB") == 0.0

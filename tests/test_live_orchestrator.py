@@ -200,3 +200,15 @@ def test_resolution_refresh_runs_when_log_is_unchanged(orchestrator):
         orchestrator.run()
     orchestrator.scanner.draft_data_search.assert_not_called()
     assert isinstance(orchestrator.update_queue.get_nowait(), RefreshMessage)
+
+
+def test_forced_scan_emits_exactly_one_refresh(orchestrator):
+    """A forced scan that detects changes must not queue a duplicate refresh."""
+    orchestrator.trigger_full_scan()
+    orchestrator.check_for_updates = MagicMock(return_value=True)
+    orchestrator._force_math_event.set()
+
+    orchestrator.step_process()
+
+    msgs = list(orchestrator.update_queue.queue)
+    assert msgs.count(RefreshMessage()) == 1
