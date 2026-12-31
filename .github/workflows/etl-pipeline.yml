@@ -41,7 +41,10 @@ jobs:
           python-version: "3.12"
 
       - name: Install Poetry
-        uses: snok/install-poetry@76e04a911780d5b312d89783f7b1cd627778900a # v1.4.1
+        # install.python-poetry.org (used by snok/install-poetry) returns 403
+        # from GitHub-hosted runners; match the pinned pip install used by the
+        # other workflows.
+        run: python -m pip install poetry==2.4.1
 
       - name: Install Dependencies
         run: poetry install --no-interaction --only main
